@@ -105,17 +105,17 @@ function joinByCode() {
     <!-- Hero Topic Generator (Approved / Admin) -->
     <section
       v-if="auth.canUseAi"
-      class="card-chunky p-6 sm:p-8 bg-gradient-to-br from-white via-white to-[#F0FAD8]"
+      class="card-chunky p-6 sm:p-8 bg-gradient-to-br from-white via-white to-[#ECFDF5]"
     >
       <div class="flex flex-col md:flex-row items-center gap-6">
         <SproutMascot mood="happy" :size="108" class="shrink-0" />
         <div class="flex-1 w-full space-y-4">
           <div>
-            <h1 class="font-display text-2xl sm:text-4xl font-bold text-[#3C3C3C]">
+            <h1 class="font-display text-2xl sm:text-4xl font-bold text-[#1E293B]">
               What do you want to learn today?
             </h1>
             <p class="text-sm sm:text-base text-gray-500 font-semibold mt-1">
-              Type any skill, subject, or exam — Sprout builds a Duolingo-style game path with memory hooks, exercises & explanations.
+              Type any skill, subject, or exam — Sprout builds an interactive quest path with memory hooks, exercises & explanations.
             </p>
           </div>
 
@@ -124,7 +124,7 @@ function joinByCode() {
               v-model="heroPrompt"
               type="text"
               placeholder="e.g., Quantum Computing Basics, Spanish Travel Essentials, SQL Joins..."
-              class="flex-1 px-4 py-3.5 rounded-2xl border-2 border-[#E5E5E5] bg-white focus:border-[#58CC02] outline-none font-bold text-base"
+              class="flex-1 px-4 py-3.5 rounded-2xl border-2 border-[#E2E8F0] bg-white focus:border-[#10B981] outline-none font-bold text-base"
             />
             <button type="submit" class="btn-3d btn-green px-6 py-3.5 text-sm shrink-0">
               <Sparkles class="w-4 h-4" />
@@ -138,7 +138,7 @@ function joinByCode() {
               v-for="idea in starterIdeas"
               :key="idea"
               @click="openCreate(idea)"
-              class="px-3 py-1 rounded-full bg-white border border-gray-200 hover:border-[#58CC02] text-xs font-bold text-gray-600 cursor-pointer transition-colors"
+              class="px-3 py-1 rounded-full bg-white border border-gray-200 hover:border-[#10B981] text-xs font-bold text-gray-600 cursor-pointer transition-colors"
             >
               {{ idea }}
             </button>
@@ -160,7 +160,7 @@ function joinByCode() {
               <Lock class="w-3.5 h-3.5" />
               Shared Learning Mode · Pending Admin Approval
             </div>
-            <h1 class="font-display text-2xl sm:text-3xl font-bold text-[#3C3C3C]">
+            <h1 class="font-display text-2xl sm:text-3xl font-bold text-[#1E293B]">
               Learn from topics shared with you
             </h1>
             <p class="text-sm sm:text-base text-gray-600 font-semibold">
@@ -175,7 +175,7 @@ function joinByCode() {
                 v-model="shareCodeInput"
                 type="text"
                 placeholder="Paste a share code or /share/... link to join a topic..."
-                class="w-full pl-10 pr-4 py-3 rounded-2xl border-2 border-[#E5E5E5] bg-white focus:border-[#1CB0F6] outline-none font-bold text-sm"
+                class="w-full pl-10 pr-4 py-3 rounded-2xl border-2 border-[#E2E8F0] bg-white focus:border-[#0EA5E9] outline-none font-bold text-sm"
               />
             </div>
             <button type="submit" class="btn-3d btn-blue px-6 py-3 text-sm shrink-0">
@@ -192,7 +192,7 @@ function joinByCode() {
       class="p-5 rounded-3xl bg-rose-50 border-2 border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
     >
       <div class="flex items-center gap-3">
-        <div class="w-11 h-11 rounded-2xl bg-[#FF4B4B] text-white flex items-center justify-center shrink-0">
+        <div class="w-11 h-11 rounded-2xl bg-[#EF4444] text-white flex items-center justify-center shrink-0">
           <RotateCcw class="w-5 h-5" />
         </div>
         <div>
@@ -212,7 +212,7 @@ function joinByCode() {
     <!-- Pending Direct Share Invites -->
     <section v-if="topicsStore.pendingInvites.length > 0" class="space-y-3">
       <h2 class="font-display text-xl font-bold flex items-center gap-2">
-        <Users class="w-5 h-5 text-[#1CB0F6]" />
+        <Users class="w-5 h-5 text-[#0EA5E9]" />
         Shared With You (Pending Invites)
       </h2>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -240,7 +240,7 @@ function joinByCode() {
     <!-- My Topics -->
     <section v-if="auth.canUseAi || myTopics.length > 0" class="space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h2 class="font-display text-2xl font-bold text-[#3C3C3C]">
+        <h2 class="font-display text-2xl font-bold text-[#1E293B]">
           My Learning Paths ({{ myTopics.length }})
         </h2>
 
@@ -252,7 +252,7 @@ function joinByCode() {
                 v-model="shareCodeInput"
                 type="text"
                 placeholder="Join share code..."
-                class="pl-9 pr-3 py-2 rounded-2xl border-2 border-[#E5E5E5] bg-white text-xs font-bold outline-none focus:border-[#1CB0F6] w-full sm:w-40"
+                class="pl-9 pr-3 py-2 rounded-2xl border-2 border-[#E2E8F0] bg-white text-xs font-bold outline-none focus:border-[#0EA5E9] w-full sm:w-40"
               />
             </div>
             <button type="submit" class="btn-3d btn-white px-3 py-2 text-xs shrink-0">Join</button>
@@ -296,7 +296,7 @@ function joinByCode() {
 
     <!-- Shared With Me -->
     <section v-if="sharedTopics.length > 0 || !auth.canUseAi" class="space-y-4">
-      <h2 class="font-display text-2xl font-bold text-[#3C3C3C]">
+      <h2 class="font-display text-2xl font-bold text-[#1E293B]">
         Shared With Me ({{ sharedTopics.length }})
       </h2>
 

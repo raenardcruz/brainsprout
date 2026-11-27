@@ -320,9 +320,9 @@ async function triggerImageRetry() {
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col bg-[#F7F9F4]">
+  <div class="min-h-screen flex flex-col bg-[#F5F8F6]">
     <!-- Top Gameplay HUD -->
-    <header class="bg-white border-b-2 border-[#E5E5E5] px-4 py-3 sticky top-0 z-30">
+    <header class="bg-white border-b-2 border-[#E2E8F0] px-4 py-3 sticky top-0 z-30">
       <div class="max-w-3xl mx-auto flex items-center gap-4">
         <button
           @click="audio.sfx.playClick(); router.push(`/topics/${topicId}`)"
@@ -334,7 +334,7 @@ async function triggerImageRetry() {
 
         <div class="flex-1 h-4 rounded-full bg-gray-200 overflow-hidden">
           <div
-            class="h-full rounded-full bg-[#58CC02] transition-all duration-300"
+            class="h-full rounded-full bg-[#10B981] transition-all duration-300"
             :style="{ width: progressPct + '%' }"
           />
         </div>
@@ -382,7 +382,7 @@ async function triggerImageRetry() {
           <SproutMascot mood="celebrating" :size="118" />
         </div>
         <div class="space-y-1">
-          <h2 class="font-display text-2xl sm:text-3xl font-bold text-[#46A302]">Level Complete!</h2>
+          <h2 class="font-display text-2xl sm:text-3xl font-bold text-[#059669]">Level Complete!</h2>
           <p class="text-gray-500 font-bold">{{ level?.title }}</p>
         </div>
 
@@ -391,7 +391,7 @@ async function triggerImageRetry() {
             v-for="s in 3"
             :key="s"
             class="w-10 h-10"
-            :class="s <= submitResult.stars ? 'fill-[#FFC800] text-[#D9A700]' : 'text-gray-200'"
+            :class="s <= submitResult.stars ? 'fill-[#F59E0B] text-[#D97706]' : 'text-gray-200'"
           />
         </div>
 
@@ -489,7 +489,7 @@ async function triggerImageRetry() {
     <!-- Bottom Action Bar (before check) -->
     <footer
       v-if="!finished && !outOfHearts && currentStep && !checked"
-      class="fixed bottom-0 inset-x-0 bg-white border-t-2 border-[#E5E5E5] p-4 z-30"
+      class="fixed bottom-0 inset-x-0 bg-white border-t-2 border-[#E2E8F0] p-4 z-30"
     >
       <div class="max-w-3xl mx-auto flex justify-end">
         <button

@@ -45,7 +45,7 @@ function move(idx: number, delta: -1 | 1) {
 
 <template>
   <div class="space-y-4">
-    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#3C3C3C]">{{ exercise.prompt }}</h2>
+    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
     <p class="text-xs font-bold text-gray-500">
       Arrange the steps from first (top) to last (bottom).
     </p>
@@ -57,10 +57,10 @@ function move(idx: number, delta: -1 | 1) {
         class="p-3 sm:p-3.5 rounded-2xl border-2 border-b-4 flex items-center justify-between gap-2.5 sm:gap-3 transition-all"
         :class="[
           checked && item === exercise.items[idx]
-            ? 'border-[#58CC02] bg-green-50 text-[#2D6A00]'
+            ? 'border-[#10B981] bg-green-50 text-[#065F46]'
             : checked
-            ? 'border-[#FF4B4B] bg-rose-50 text-rose-800'
-            : 'border-[#E5E5E5] bg-white',
+            ? 'border-[#EF4444] bg-rose-50 text-rose-800'
+            : 'border-[#E2E8F0] bg-white',
         ]"
       >
         <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">

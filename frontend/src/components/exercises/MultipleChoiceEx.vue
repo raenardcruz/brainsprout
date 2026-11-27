@@ -35,7 +35,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 
 <template>
   <div class="space-y-4">
-    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#3C3C3C]">{{ exercise.prompt }}</h2>
+    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
     <p v-if="exercise.hint && !checked" class="text-xs font-bold text-sky-600">
       Hint: {{ exercise.hint }}
     </p>
@@ -50,20 +50,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
         class="w-full text-left p-3.5 sm:p-4 rounded-2xl border-2 border-b-4 transition-all flex items-center gap-3 sm:gap-3.5 cursor-pointer disabled:cursor-default"
         :class="[
           checked && idx === exercise.correct_index
-            ? 'border-[#58CC02] bg-green-50 text-[#2D6A00]'
+            ? 'border-[#10B981] bg-green-50 text-[#065F46]'
             : checked && idx === selectedIndex && idx !== exercise.correct_index
-            ? 'border-[#FF4B4B] bg-rose-50 text-rose-800 animate-shake'
+            ? 'border-[#EF4444] bg-rose-50 text-rose-800 animate-shake'
             : selectedIndex === idx
-            ? 'border-[#1CB0F6] bg-sky-50 text-sky-900'
-            : 'border-[#E5E5E5] bg-white hover:bg-gray-50',
+            ? 'border-[#0EA5E9] bg-sky-50 text-sky-900'
+            : 'border-[#E2E8F0] bg-white hover:bg-gray-50',
         ]"
       >
         <span
           class="w-8 h-8 rounded-xl border-2 flex items-center justify-center font-extrabold text-sm shrink-0"
           :class="
             selectedIndex === idx
-              ? 'border-[#1CB0F6] bg-[#1CB0F6] text-white'
-              : 'border-[#E5E5E5] text-gray-500'
+              ? 'border-[#0EA5E9] bg-[#0EA5E9] text-white'
+              : 'border-[#E2E8F0] text-gray-500'
           "
         >
           {{ idx + 1 }}

@@ -48,15 +48,15 @@ async function submit() {
 </script>
 
 <template>
-  <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-b from-[#F7F9F4] to-[#EBF5E0]">
+  <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-b from-[#F5F8F6] to-[#EBF5E0]">
     <div class="w-full max-w-md space-y-6">
       <div class="text-center space-y-2">
         <div class="flex justify-center">
           <SproutMascot mood="excited" :size="96" />
         </div>
         <div class="inline-flex items-center gap-2">
-          <Sprout class="w-7 h-7 text-[#58CC02]" />
-          <h1 class="font-display text-4xl font-bold text-[#46A302]">BrainSprout</h1>
+          <Sprout class="w-7 h-7 text-[#10B981]" />
+          <h1 class="font-display text-4xl font-bold text-[#059669]">BrainSprout</h1>
         </div>
         <p class="text-sm font-bold text-gray-500">
           Turn any subject into a playful, high-retention learning quest
@@ -69,7 +69,7 @@ async function submit() {
             type="button"
             @click="mode = 'login'; errorMsg = ''; audio.sfx.playSelect()"
             class="py-2.5 rounded-xl font-extrabold text-sm cursor-pointer"
-            :class="mode === 'login' ? 'bg-white shadow-xs text-[#3C3C3C]' : 'text-gray-500'"
+            :class="mode === 'login' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
           >
             Sign In
           </button>
@@ -77,7 +77,7 @@ async function submit() {
             type="button"
             @click="mode = 'register'; errorMsg = ''; audio.sfx.playSelect()"
             class="py-2.5 rounded-xl font-extrabold text-sm cursor-pointer"
-            :class="mode === 'register' ? 'bg-white shadow-xs text-[#3C3C3C]' : 'text-gray-500'"
+            :class="mode === 'register' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
           >
             Create Account
           </button>
@@ -95,7 +95,7 @@ async function submit() {
           v-if="mode === 'register'"
           class="flex items-start gap-2 p-3 rounded-2xl bg-sky-50 border-2 border-sky-200 text-sky-800 text-xs font-bold"
         >
-          <Info class="w-4 h-4 shrink-0 mt-0.5 text-[#1CB0F6]" />
+          <Info class="w-4 h-4 shrink-0 mt-0.5 text-[#0EA5E9]" />
           <span>
             New accounts can immediately play topics shared with them. Creating new topics and using Sprout AI chat require admin approval.
           </span>
@@ -112,7 +112,7 @@ async function submit() {
                 type="text"
                 required
                 placeholder="admin or you@example.com"
-                class="w-full px-4 py-3 rounded-2xl border-2 border-[#E5E5E5] focus:border-[#58CC02] outline-none font-bold"
+                class="w-full px-4 py-3 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none font-bold"
               />
             </div>
           </template>
@@ -127,7 +127,7 @@ async function submit() {
                 type="text"
                 required
                 placeholder="alex_learns"
-                class="w-full px-4 py-3 rounded-2xl border-2 border-[#E5E5E5] focus:border-[#58CC02] outline-none font-bold"
+                class="w-full px-4 py-3 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none font-bold"
               />
             </div>
             <div>
@@ -139,7 +139,7 @@ async function submit() {
                 type="email"
                 required
                 placeholder="alex@example.com"
-                class="w-full px-4 py-3 rounded-2xl border-2 border-[#E5E5E5] focus:border-[#58CC02] outline-none font-bold"
+                class="w-full px-4 py-3 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none font-bold"
               />
             </div>
             <div>
@@ -150,7 +150,7 @@ async function submit() {
                 v-model="displayName"
                 type="text"
                 placeholder="Alex"
-                class="w-full px-4 py-3 rounded-2xl border-2 border-[#E5E5E5] focus:border-[#58CC02] outline-none font-bold"
+                class="w-full px-4 py-3 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none font-bold"
               />
             </div>
           </template>
@@ -165,7 +165,7 @@ async function submit() {
               required
               :minlength="mode === 'register' ? 6 : undefined"
               placeholder="••••••"
-              class="w-full px-4 py-3 rounded-2xl border-2 border-[#E5E5E5] focus:border-[#58CC02] outline-none font-bold"
+              class="w-full px-4 py-3 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none font-bold"
             />
           </div>
 

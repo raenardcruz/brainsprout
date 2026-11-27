@@ -224,7 +224,7 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
     :class="bottomOffsetClass"
   >
     <div
-      class="hidden sm:flex items-center px-3 py-1.5 rounded-full bg-white border-2 border-[#E5E5E5] shadow-md text-xs font-extrabold text-[#3C3C3C] opacity-0 group-hover:opacity-100 translate-x-1 group-hover:translate-x-0 transition-all pointer-events-none whitespace-nowrap"
+      class="hidden sm:flex items-center px-3 py-1.5 rounded-full bg-white border-2 border-[#E2E8F0] shadow-md text-xs font-extrabold text-[#1E293B] opacity-0 group-hover:opacity-100 translate-x-1 group-hover:translate-x-0 transition-all pointer-events-none whitespace-nowrap"
     >
       Ask Sprout AI
     </div>
@@ -234,23 +234,23 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
       @click="toggleOpen"
       aria-label="Ask Sprout AI for clarification"
       title="Ask Sprout AI"
-      class="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white border-2 border-[#1CB0F6] border-b-[5px] shadow-xl hover:scale-105 active:translate-y-0.5 cursor-pointer flex items-center justify-center relative transition-transform"
+      class="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white border-2 border-[#0EA5E9] border-b-[5px] shadow-xl hover:scale-105 active:translate-y-0.5 cursor-pointer flex items-center justify-center relative transition-transform"
     >
       <SproutMascot :mood="loading ? 'thinking' : 'happy'" :size="48" />
 
       <span
-        class="absolute -top-1.5 -right-1.5 w-7 h-7 rounded-full bg-[#1CB0F6] border-2 border-white text-white flex items-center justify-center shadow-sm"
+        class="absolute -top-1.5 -right-1.5 w-7 h-7 rounded-full bg-[#0EA5E9] border-2 border-white text-white flex items-center justify-center shadow-sm"
       >
         <MessageCircleQuestion class="w-4 h-4" />
       </span>
 
       <span
         v-if="unreadReply"
-        class="absolute -top-0.5 -left-0.5 w-3.5 h-3.5 rounded-full bg-[#58CC02] border-2 border-white animate-ping"
+        class="absolute -top-0.5 -left-0.5 w-3.5 h-3.5 rounded-full bg-[#10B981] border-2 border-white animate-ping"
       />
       <span
         v-if="unreadReply"
-        class="absolute -top-0.5 -left-0.5 w-3.5 h-3.5 rounded-full bg-[#58CC02] border-2 border-white"
+        class="absolute -top-0.5 -left-0.5 w-3.5 h-3.5 rounded-full bg-[#10B981] border-2 border-white"
       />
     </button>
   </div>
@@ -258,7 +258,7 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
   <!-- Open State: Immersive A2UI Chat Drawer -->
   <section
     v-else
-    class="fixed bottom-3 right-3 left-3 sm:left-auto sm:bottom-5 sm:right-5 z-50 bg-white rounded-3xl border-2 border-[#E5E5E5] shadow-2xl flex flex-col overflow-hidden transition-all duration-200"
+    class="fixed bottom-3 right-3 left-3 sm:left-auto sm:bottom-5 sm:right-5 z-50 bg-white rounded-3xl border-2 border-[#E2E8F0] shadow-2xl flex flex-col overflow-hidden transition-all duration-200"
     :class="
       expanded
         ? 'sm:w-[640px] h-[min(760px,calc(100dvh-2rem))] sm:h-[min(760px,calc(100vh-4rem))]'
@@ -267,14 +267,14 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
     aria-label="Sprout AI Tutor"
   >
     <!-- Drawer Header -->
-    <header class="px-4 py-3 bg-gradient-to-r from-sky-50 via-white to-[#F0FAD8] border-b-2 border-[#E5E5E5] flex items-center justify-between gap-2 shrink-0">
+    <header class="px-4 py-3 bg-gradient-to-r from-sky-50 via-white to-[#ECFDF5] border-b-2 border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0">
       <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-11 h-11 rounded-2xl bg-white border-2 border-[#E5E5E5] flex items-center justify-center shrink-0">
+        <div class="w-11 h-11 rounded-2xl bg-white border-2 border-[#E2E8F0] flex items-center justify-center shrink-0">
           <SproutMascot :mood="loading ? 'thinking' : 'happy'" :size="36" />
         </div>
         <div class="min-w-0">
           <div class="flex items-center gap-1.5">
-            <h2 class="font-display font-bold text-base text-[#3C3C3C] truncate">
+            <h2 class="font-display font-bold text-base text-[#1E293B] truncate">
               Ask Sprout AI
             </h2>
             <span class="px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-700 text-[10px] font-extrabold uppercase tracking-wider shrink-0">
@@ -331,7 +331,7 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
     </header>
 
     <!-- Scrollable A2UI Conversation Body -->
-    <div ref="messagesEl" class="flex-1 overflow-y-auto p-4 space-y-4 bg-[#F7F9F4]">
+    <div ref="messagesEl" class="flex-1 overflow-y-auto p-4 space-y-4 bg-[#F5F8F6]">
       <!-- Stage-aware A2UI Welcome Surface -->
       <div v-if="turns.length === 0" class="space-y-2">
         <div class="flex items-center gap-2 text-xs font-extrabold text-gray-500">
@@ -349,7 +349,7 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
       <template v-for="turn in turns" :key="turn.id">
         <!-- User Bubble -->
         <div v-if="turn.role === 'user'" class="flex justify-end">
-          <div class="max-w-[85%] rounded-2xl rounded-br-md bg-[#1CB0F6] text-white px-4 py-2.5 text-sm font-bold shadow-xs leading-relaxed">
+          <div class="max-w-[85%] rounded-2xl rounded-br-md bg-[#0EA5E9] text-white px-4 py-2.5 text-sm font-bold shadow-xs leading-relaxed">
             {{ turn.text }}
           </div>
         </div>
@@ -357,7 +357,7 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
         <!-- Assistant A2UI Surface Turn -->
         <div v-else class="space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5 text-xs font-extrabold text-[#46A302]">
+            <div class="flex items-center gap-1.5 text-xs font-extrabold text-[#059669]">
               <SproutMascot mood="idle" :size="24" />
               <span>Sprout AI</span>
             </div>
@@ -375,7 +375,7 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
 
           <div
             v-else
-            class="rounded-2xl border-2 border-[#E5E5E5] bg-white p-3.5 text-sm font-semibold text-[#3C3C3C]"
+            class="rounded-2xl border-2 border-[#E2E8F0] bg-white p-3.5 text-sm font-semibold text-[#1E293B]"
           >
             {{ turn.text }}
           </div>
@@ -398,9 +398,9 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
             Sprout is crafting an interactive explanation...
           </div>
           <div class="flex items-center gap-1">
-            <span class="w-2 h-2 rounded-full bg-[#1CB0F6] animate-bounce" />
-            <span class="w-2 h-2 rounded-full bg-[#58CC02] animate-bounce" style="animation-delay: 0.12s" />
-            <span class="w-2 h-2 rounded-full bg-[#FFC800] animate-bounce" style="animation-delay: 0.24s" />
+            <span class="w-2 h-2 rounded-full bg-[#0EA5E9] animate-bounce" />
+            <span class="w-2 h-2 rounded-full bg-[#10B981] animate-bounce" style="animation-delay: 0.12s" />
+            <span class="w-2 h-2 rounded-full bg-[#F59E0B] animate-bounce" style="animation-delay: 0.24s" />
           </div>
         </div>
       </div>
@@ -418,7 +418,7 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
     <!-- Composer Footer -->
     <form
       @submit.prevent="handleSendDraft"
-      class="p-3 bg-white border-t-2 border-[#E5E5E5] flex items-end gap-2 shrink-0"
+      class="p-3 bg-white border-t-2 border-[#E2E8F0] flex items-end gap-2 shrink-0"
     >
       <textarea
         v-model="draft"
@@ -426,7 +426,7 @@ function onSurfaceAction(payload: { userAction: A2uiUserAction; label: string })
         :disabled="loading"
         @keydown="handleComposerKeydown"
         placeholder="Ask for clarification, an example, or a hint..."
-        class="flex-1 resize-none px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] bg-[#FAFBF8] focus:bg-white focus:border-[#1CB0F6] outline-none text-sm font-semibold leading-snug max-h-28"
+        class="flex-1 resize-none px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] bg-[#FAFBF8] focus:bg-white focus:border-[#0EA5E9] outline-none text-sm font-semibold leading-snug max-h-28"
       />
       <button
         type="submit"

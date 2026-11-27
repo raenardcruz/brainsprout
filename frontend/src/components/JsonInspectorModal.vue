@@ -35,7 +35,7 @@ function downloadJson() {
 <template>
   <div v-if="open" class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
     <div class="card-chunky w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
-      <div class="p-4 border-b-2 border-[#E5E5E5] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="p-4 border-b-2 border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="flex items-center justify-between gap-2 min-w-0">
           <div class="min-w-0">
             <h3 class="font-display text-lg font-bold">Generated Course JSON</h3>
@@ -47,7 +47,7 @@ function downloadJson() {
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <button @click="copyJson" class="btn-3d btn-white px-3 py-1.5 text-xs">
-            <Check v-if="copied" class="w-3.5 h-3.5 text-[#58CC02]" />
+            <Check v-if="copied" class="w-3.5 h-3.5 text-[#10B981]" />
             <Copy v-else class="w-3.5 h-3.5" />
             {{ copied ? 'Copied' : 'Copy' }}
           </button>

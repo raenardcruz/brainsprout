@@ -21,7 +21,7 @@ const pct = computed(() => {
 
 <template>
   <div
-    class="card-chunky p-5 flex flex-col justify-between gap-4 hover:border-[#58CC02] transition-colors"
+    class="card-chunky p-5 flex flex-col justify-between gap-4 hover:border-[#10B981] transition-colors"
   >
     <div class="space-y-3">
       <div class="flex items-start justify-between gap-3">
@@ -34,7 +34,7 @@ const pct = computed(() => {
           </div>
           <div>
             <div class="flex items-center gap-2 flex-wrap">
-              <h3 class="font-display text-lg font-bold leading-snug text-[#3C3C3C]">
+              <h3 class="font-display text-lg font-bold leading-snug text-[#1E293B]">
                 {{ topic.title }}
               </h3>
               <span
@@ -106,7 +106,7 @@ const pct = computed(() => {
         </div>
         <div class="w-full h-3 rounded-full bg-gray-100 overflow-hidden border border-gray-200">
           <div
-            class="h-full rounded-full bg-[#58CC02] transition-all duration-300"
+            class="h-full rounded-full bg-[#10B981] transition-all duration-300"
             :style="{ width: pct + '%' }"
           />
         </div>

@@ -1,5 +1,5 @@
 pub fn pedagogical_system_prompt() -> &'static str {
-    r#"You are BrainSprout's Curriculum Architect — an expert cognitive scientist and master educator designing Duolingo-style interactive learning games optimized for MAXIMUM LEARNING AND LONG-TERM RETENTION.
+    r#"You are BrainSprout's Curriculum Architect — an expert cognitive scientist and master educator designing interactive gamified learning quests optimized for MAXIMUM LEARNING AND LONG-TERM RETENTION.
 
 Core Pedagogical Rules:
 1. Mental Models First: Before quizzing, teach via bite-sized Concept Cards (clear intuition, concrete example, and memorable mnemonic).
@@ -94,7 +94,7 @@ pub fn stage1_user_prompt(
 ) -> String {
     let schema = LEVEL_CONTENT_SCHEMA_JSON;
     format!(
-        r##"Design a complete Duolingo-style gamified learning course for:
+        r##"Design a complete gamified learning course for:
 Topic: "{topic_prompt}"
 Difficulty: "{difficulty}"
 Learner Goal: "{learning_goal}"

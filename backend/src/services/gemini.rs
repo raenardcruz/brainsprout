@@ -274,7 +274,7 @@ pub async fn generate_image(
     prompt: &str,
 ) -> Result<(Vec<u8>, String), AppError> {
     let styled_prompt = format!(
-        "Clean flat modern educational diagram illustration on a soft cream background, friendly Duolingo-style vector clarity, high contrast, minimal text labels: {prompt}"
+        "Clean flat modern educational diagram illustration on a soft cream background, friendly modern flat vector clarity, high contrast, minimal text labels: {prompt}"
     );
 
     // Support Imagen models via :predict as well as Gemini native image models via :generateContent

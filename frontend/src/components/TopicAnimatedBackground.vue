@@ -7,7 +7,7 @@ const props = withDefaults(
     iconEmoji?: string;
   }>(),
   {
-    accentColor: '#58CC02',
+    accentColor: '#10B981',
     iconEmoji: '',
   },
 );
@@ -21,7 +21,7 @@ const safeAccent = computed(() => {
     const [, r, g, b] = raw;
     return `#${r}${r}${g}${g}${b}${b}`;
   }
-  return '#58CC02';
+  return '#10B981';
 });
 
 const trimmedEmoji = computed(() => (props.iconEmoji ?? '').trim());
@@ -42,11 +42,11 @@ const trimmedEmoji = computed(() => (props.iconEmoji ?? '').trim());
       :style="{ backgroundColor: safeAccent }"
     />
     <div
-      class="topic-blob-b absolute top-1/3 -right-28 w-[28rem] h-[28rem] rounded-full bg-[#1CB0F6] opacity-[0.12] blur-[68px]"
+      class="topic-blob-b absolute top-1/3 -right-28 w-[28rem] h-[28rem] rounded-full bg-[#0EA5E9] opacity-[0.12] blur-[68px]"
     />
     <div
       class="topic-blob-c absolute -bottom-24 left-[12%] w-[32rem] h-[26rem] rounded-full opacity-[0.13] blur-[72px]"
-      style="background: radial-gradient(circle at 40% 40%, #FFC800 0%, #58CC02 70%);"
+      style="background: radial-gradient(circle at 40% 40%, #F59E0B 0%, #10B981 70%);"
     />
 
     <!-- 2. Soft polka-dot map texture -->
@@ -109,7 +109,7 @@ const trimmedEmoji = computed(() => (props.iconEmoji ?? '').trim());
       >
         <path
           d="M0 78C200 132 420 128 640 72C860 16 1080 28 1260 88C1340 115 1400 112 1440 96V180H0V78Z"
-          fill="#58CC02"
+          fill="#10B981"
           fill-opacity="0.06"
         />
       </svg>
@@ -119,7 +119,7 @@ const trimmedEmoji = computed(() => (props.iconEmoji ?? '').trim());
     <!-- Left flank -->
     <div class="topic-sparkle absolute top-[18%] left-[5%] opacity-55">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M12 1L14.6 9.4L23 12L14.6 14.6L12 23L9.4 14.6L1 12L9.4 9.4L12 1Z" fill="#FFC800" />
+        <path d="M12 1L14.6 9.4L23 12L14.6 14.6L12 23L9.4 14.6L1 12L9.4 9.4L12 1Z" fill="#F59E0B" />
       </svg>
     </div>
 
@@ -127,18 +127,18 @@ const trimmedEmoji = computed(() => (props.iconEmoji ?? '').trim());
       <svg width="34" height="28" viewBox="0 0 34 28" fill="none" xmlns="http://www.w3.org/2000/svg">
         <path
           d="M4 22C4 10 14 3 30 4C28 18 18 25 4 22Z"
-          fill="#7AE51D"
-          stroke="#58CC02"
+          fill="#34D399"
+          stroke="#10B981"
           stroke-width="2"
           stroke-linejoin="round"
         />
-        <path d="M6 21C12 16 19 11 27 6" stroke="#46A302" stroke-width="1.6" stroke-linecap="round" />
+        <path d="M6 21C12 16 19 11 27 6" stroke="#059669" stroke-width="1.6" stroke-linecap="round" />
       </svg>
     </div>
 
     <div class="topic-float-slow absolute top-[58%] left-[4%] opacity-45">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="12" cy="12" r="8" stroke="#1CB0F6" stroke-width="3" />
+        <circle cx="12" cy="12" r="8" stroke="#0EA5E9" stroke-width="3" />
       </svg>
     </div>
 
@@ -151,13 +151,13 @@ const trimmedEmoji = computed(() => (props.iconEmoji ?? '').trim());
     <!-- Right flank -->
     <div class="topic-float-alt absolute top-[15%] right-[6%] opacity-45">
       <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="13" cy="13" r="9" stroke="#CE82FF" stroke-width="3" />
+        <circle cx="13" cy="13" r="9" stroke="#8B5CF6" stroke-width="3" />
       </svg>
     </div>
 
     <div class="topic-sparkle-delay absolute top-[32%] right-[11%] opacity-50">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M12 1L14.6 9.4L23 12L14.6 14.6L12 23L9.4 14.6L1 12L9.4 9.4L12 1Z" fill="#FFC800" />
+        <path d="M12 1L14.6 9.4L23 12L14.6 14.6L12 23L9.4 14.6L1 12L9.4 9.4L12 1Z" fill="#F59E0B" />
       </svg>
     </div>
 
@@ -165,12 +165,12 @@ const trimmedEmoji = computed(() => (props.iconEmoji ?? '').trim());
       <svg width="32" height="26" viewBox="0 0 34 28" fill="none" xmlns="http://www.w3.org/2000/svg">
         <path
           d="M30 22C30 10 20 3 4 4C6 18 16 25 30 22Z"
-          fill="#58CC02"
-          stroke="#46A302"
+          fill="#10B981"
+          stroke="#059669"
           stroke-width="2"
           stroke-linejoin="round"
         />
-        <path d="M28 21C22 16 15 11 7 6" stroke="#7AE51D" stroke-width="1.6" stroke-linecap="round" />
+        <path d="M28 21C22 16 15 11 7 6" stroke="#34D399" stroke-width="1.6" stroke-linecap="round" />
       </svg>
     </div>
 
@@ -203,11 +203,11 @@ const trimmedEmoji = computed(() => (props.iconEmoji ?? '').trim());
 
 <style scoped>
 .topic-wash {
-  background: linear-gradient(165deg, #F7F9F4 0%, #F2F8EC 48%, #EEF7E6 100%);
+  background: linear-gradient(165deg, #F5F8F6 0%, #F2F8EC 48%, #EEF7E6 100%);
   background: linear-gradient(
     165deg,
-    #F7F9F4 0%,
-    color-mix(in srgb, var(--topic-accent) 7%, #F7F9F4) 48%,
+    #F5F8F6 0%,
+    color-mix(in srgb, var(--topic-accent) 7%, #F5F8F6) 48%,
     #EEF7E6 100%
   );
 }

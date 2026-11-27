@@ -1,6 +1,6 @@
 # BrainSprout 🌱
 
-An AI-powered, Duolingo-inspired gamified learning web application built with **Vue 3 (TypeScript)** and **Rust (Axum + SQLx + PostgreSQL)**.
+An AI-powered, gamified, retention-first learning web application built with **Vue 3 (TypeScript)** and **Rust (Axum + SQLx + PostgreSQL)**.
 
 Enter any topic you want to master, and BrainSprout generates a structured, retention-first learning path with bite-sized concept cards, mnemonics, 5 interactive activity types, full answer explanations, procedural game sound effects, selective cached level illustrations, spaced-repetition mistake reviews, and multi-user topic sharing.
 

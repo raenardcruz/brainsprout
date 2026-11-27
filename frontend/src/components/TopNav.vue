@@ -16,18 +16,18 @@ async function handleLogout() {
 </script>
 
 <template>
-  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b-2 border-[#E5E5E5]">
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b-2 border-[#E2E8F0]">
     <div class="max-w-6xl mx-auto px-3 sm:px-4 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
       <RouterLink
         to="/"
         @click="audio.sfx.playClick()"
         class="flex items-center gap-2 sm:gap-2.5 group min-w-0 shrink-0"
       >
-        <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#58CC02] border-b-4 border-[#46A302] flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition-transform shrink-0">
+        <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#10B981] border-b-4 border-[#059669] flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition-transform shrink-0">
           <Sprout class="w-5 h-5 sm:w-6 sm:h-6" />
         </div>
         <div class="hidden min-[420px]:flex items-center">
-          <span class="font-display text-lg sm:text-xl font-bold tracking-tight text-[#46A302]">
+          <span class="font-display text-lg sm:text-xl font-bold tracking-tight text-[#059669]">
             BrainSprout
           </span>
           <span
@@ -73,17 +73,17 @@ async function handleLogout() {
 
         <button
           @click="audio.toggleMute()"
-          class="p-1.5 sm:p-2 rounded-xl border-2 border-[#E5E5E5] hover:bg-gray-100 text-gray-600 cursor-pointer shrink-0"
+          class="p-1.5 sm:p-2 rounded-xl border-2 border-[#E2E8F0] hover:bg-gray-100 text-gray-600 cursor-pointer shrink-0"
           :title="audio.enabled ? 'Mute SFX' : 'Unmute SFX'"
         >
-          <Volume2 v-if="audio.enabled" class="w-4 h-4 text-[#58CC02]" />
+          <Volume2 v-if="audio.enabled" class="w-4 h-4 text-[#10B981]" />
           <VolumeX v-else class="w-4 h-4 text-gray-400" />
         </button>
 
         <RouterLink
           to="/settings"
           @click="audio.sfx.playClick()"
-          class="p-1.5 sm:p-2 rounded-xl border-2 border-[#E5E5E5] hover:bg-gray-100 text-gray-600 shrink-0"
+          class="p-1.5 sm:p-2 rounded-xl border-2 border-[#E2E8F0] hover:bg-gray-100 text-gray-600 shrink-0"
           title="Settings"
         >
           <Settings class="w-4 h-4" />
@@ -91,7 +91,7 @@ async function handleLogout() {
 
         <button
           @click="handleLogout"
-          class="p-1.5 sm:px-3 sm:py-1.5 inline-flex items-center gap-1.5 rounded-xl border-2 border-[#E5E5E5] hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-sm font-bold text-gray-600 cursor-pointer shrink-0"
+          class="p-1.5 sm:px-3 sm:py-1.5 inline-flex items-center gap-1.5 rounded-xl border-2 border-[#E2E8F0] hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-sm font-bold text-gray-600 cursor-pointer shrink-0"
           title="Log out"
         >
           <LogOut class="w-4 h-4" />

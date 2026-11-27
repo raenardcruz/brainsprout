@@ -153,14 +153,14 @@ const tutorBottomOffsetClass = computed(() => {
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col bg-[#F7F9F4]">
-    <header class="bg-white border-b-2 border-[#E5E5E5] px-4 py-3 sticky top-0 z-30">
+  <div class="min-h-screen flex flex-col bg-[#F5F8F6]">
+    <header class="bg-white border-b-2 border-[#E2E8F0] px-4 py-3 sticky top-0 z-30">
       <div class="max-w-3xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
         <button @click="exitReview" class="p-2 rounded-xl hover:bg-gray-100 text-gray-400 cursor-pointer shrink-0">
           <X class="w-6 h-6" />
         </button>
         <div class="font-display font-bold text-sm sm:text-base flex items-center gap-1.5 sm:gap-2 min-w-0 truncate">
-          <RotateCcw class="w-4 h-4 text-[#1CB0F6] shrink-0" />
+          <RotateCcw class="w-4 h-4 text-[#0EA5E9] shrink-0" />
           <span class="truncate">Spaced Review ({{ Math.min(idx + 1, items.length) }}/{{ items.length }})</span>
         </div>
         <div class="flex items-center gap-1 font-extrabold text-rose-500 shrink-0">
@@ -179,7 +179,7 @@ const tutorBottomOffsetClass = computed(() => {
         <div class="flex justify-center">
           <SproutMascot mood="celebrating" :size="96" />
         </div>
-        <h2 class="font-display text-3xl font-bold text-[#46A302]">
+        <h2 class="font-display text-3xl font-bold text-[#059669]">
           {{ items.length === 0 ? 'All Caught Up!' : 'Review Complete!' }}
         </h2>
         <p class="text-gray-600 font-semibold">
@@ -236,7 +236,7 @@ const tutorBottomOffsetClass = computed(() => {
 
     <footer
       v-if="!loading && !done && current && !checked && current.exercise_snapshot.type !== 'match_pairs'"
-      class="fixed bottom-0 inset-x-0 bg-white border-t-2 border-[#E5E5E5] p-4"
+      class="fixed bottom-0 inset-x-0 bg-white border-t-2 border-[#E2E8F0] p-4"
     >
       <div class="max-w-3xl mx-auto flex justify-end">
         <button :disabled="!canCheck" @click="checkAnswer" class="btn-3d btn-blue px-8 py-3 text-sm w-full sm:w-auto">

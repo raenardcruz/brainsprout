@@ -94,7 +94,7 @@ async function retryUnit(unitId: string) {
           <RouterLink
             to="/"
             @click="audio.sfx.playClick()"
-            class="inline-flex items-center gap-2 text-sm font-extrabold text-gray-500 hover:text-[#3C3C3C]"
+            class="inline-flex items-center gap-2 text-sm font-extrabold text-gray-500 hover:text-[#1E293B]"
           >
             <ArrowLeft class="w-4 h-4" />
             All Topics

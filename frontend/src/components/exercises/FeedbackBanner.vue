@@ -21,8 +21,8 @@ const emit = defineEmits<{
     class="fixed bottom-0 inset-x-0 z-40 border-t-2 p-4 sm:p-6 shadow-2xl transition-transform"
     :class="
       isCorrect
-        ? 'bg-[#D7FFB8] border-[#58CC02] text-[#2D6A00]'
-        : 'bg-[#FFDFE0] border-[#FF4B4B] text-[#9E1C1C]'
+        ? 'bg-[#D1FAE5] border-[#10B981] text-[#065F46]'
+        : 'bg-[#FEE2E2] border-[#EF4444] text-[#991B1B]'
     "
   >
     <div class="max-w-3xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -30,8 +30,8 @@ const emit = defineEmits<{
         <SproutMascot :mood="isCorrect ? 'happy' : 'encouraging'" :size="54" class="shrink-0 hidden sm:block" />
         <div class="space-y-1">
           <div class="flex items-center gap-2 font-display text-xl font-bold">
-            <CheckCircle2 v-if="isCorrect" class="w-6 h-6 text-[#58CC02]" />
-            <AlertTriangle v-else class="w-6 h-6 text-[#FF4B4B]" />
+            <CheckCircle2 v-if="isCorrect" class="w-6 h-6 text-[#10B981]" />
+            <AlertTriangle v-else class="w-6 h-6 text-[#EF4444]" />
             <span>{{ isCorrect ? 'Awesome!' : 'Not quite — here is why:' }}</span>
           </div>
           <p class="text-sm font-bold leading-snug">{{ explanation }}</p>

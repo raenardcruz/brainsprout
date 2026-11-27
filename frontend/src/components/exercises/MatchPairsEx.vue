@@ -83,7 +83,7 @@ function pickRight(idx: number) {
 
 <template>
   <div class="space-y-4">
-    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#3C3C3C]">{{ exercise.prompt }}</h2>
+    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
     <p class="text-xs font-bold text-gray-500">
       Tap a card on the left, then its matching partner on the right.
     </p>
@@ -99,12 +99,12 @@ function pickRight(idx: number) {
           class="w-full p-3 sm:p-3.5 rounded-2xl border-2 border-b-4 font-bold text-xs sm:text-sm text-left transition-all cursor-pointer break-words"
           :class="[
             matchedIndices.has(item.idx)
-              ? 'border-[#58CC02]/40 bg-green-50 text-[#46A302] opacity-55 cursor-default'
+              ? 'border-[#10B981]/40 bg-green-50 text-[#059669] opacity-55 cursor-default'
               : wrongFlash && selectedLeft === item.idx
-              ? 'border-[#FF4B4B] bg-rose-50 text-rose-700 animate-shake'
+              ? 'border-[#EF4444] bg-rose-50 text-rose-700 animate-shake'
               : selectedLeft === item.idx
-              ? 'border-[#1CB0F6] bg-sky-50 text-sky-900'
-              : 'border-[#E5E5E5] bg-white hover:bg-gray-50',
+              ? 'border-[#0EA5E9] bg-sky-50 text-sky-900'
+              : 'border-[#E2E8F0] bg-white hover:bg-gray-50',
           ]"
         >
           {{ item.text }}
@@ -121,12 +121,12 @@ function pickRight(idx: number) {
           class="w-full p-3 sm:p-3.5 rounded-2xl border-2 border-b-4 font-bold text-xs sm:text-sm text-left transition-all cursor-pointer break-words"
           :class="[
             matchedIndices.has(item.idx)
-              ? 'border-[#58CC02]/40 bg-green-50 text-[#46A302] opacity-55 cursor-default'
+              ? 'border-[#10B981]/40 bg-green-50 text-[#059669] opacity-55 cursor-default'
               : wrongFlash && selectedRight === item.idx
-              ? 'border-[#FF4B4B] bg-rose-50 text-rose-700 animate-shake'
+              ? 'border-[#EF4444] bg-rose-50 text-rose-700 animate-shake'
               : selectedRight === item.idx
-              ? 'border-[#1CB0F6] bg-sky-50 text-sky-900'
-              : 'border-[#E5E5E5] bg-white hover:bg-gray-50',
+              ? 'border-[#0EA5E9] bg-sky-50 text-sky-900'
+              : 'border-[#E2E8F0] bg-white hover:bg-gray-50',
           ]"
         >
           {{ item.text }}

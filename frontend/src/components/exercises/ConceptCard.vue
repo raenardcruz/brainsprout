@@ -24,7 +24,7 @@ const emit = defineEmits<{
 <template>
   <div class="space-y-5">
     <!-- Optional selective level illustration -->
-    <div v-if="showImageBlock" class="rounded-3xl overflow-hidden border-2 border-[#E5E5E5] bg-white">
+    <div v-if="showImageBlock" class="rounded-3xl overflow-hidden border-2 border-[#E2E8F0] bg-white">
       <div v-if="imageUrl" class="relative">
         <img
           :src="imageUrl"
@@ -62,16 +62,16 @@ const emit = defineEmits<{
         Core Concept
       </div>
 
-      <h2 class="font-display text-xl sm:text-2xl font-bold text-[#3C3C3C]">{{ card.title }}</h2>
+      <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ card.title }}</h2>
       <p class="text-base font-semibold text-gray-700 leading-relaxed whitespace-pre-line">
         {{ card.body }}
       </p>
 
-      <div class="p-4 rounded-2xl bg-green-50 border-2 border-[#58CC02]/40">
-        <div class="text-xs font-extrabold uppercase tracking-wider text-[#46A302] mb-1">
+      <div class="p-4 rounded-2xl bg-green-50 border-2 border-[#10B981]/40">
+        <div class="text-xs font-extrabold uppercase tracking-wider text-[#059669] mb-1">
           Key Takeaway
         </div>
-        <div class="font-bold text-[#2D6A00]">{{ card.key_takeaway }}</div>
+        <div class="font-bold text-[#065F46]">{{ card.key_takeaway }}</div>
       </div>
 
       <div

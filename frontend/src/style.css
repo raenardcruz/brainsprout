@@ -3,8 +3,8 @@
 @layer base {
   body {
     font-family: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: #F7F9F4;
-    color: #3C3C3C;
+    background-color: #F5F8F6;
+    color: #1E293B;
   }
 
   h1, h2, h3, .font-display {
@@ -12,7 +12,7 @@
   }
 }
 
-/* Tactile Duolingo-style 3D Buttons */
+/* Tactile 3D Buttons */
 .btn-3d {
   @apply inline-flex items-center justify-center gap-2 font-extrabold uppercase tracking-wide rounded-2xl transition-all duration-100 select-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
   border-bottom-width: 4px;
@@ -25,64 +25,64 @@
 }
 
 .btn-green {
-  background-color: #58CC02;
-  border-color: #46A302;
+  background-color: #10B981;
+  border-color: #059669;
   color: #FFFFFF;
 }
 .btn-green:not(:disabled):hover {
-  background-color: #61DC06;
+  background-color: #14C98D;
 }
 
 .btn-blue {
-  background-color: #1CB0F6;
-  border-color: #1899D6;
+  background-color: #0EA5E9;
+  border-color: #0284C7;
   color: #FFFFFF;
 }
 .btn-blue:not(:disabled):hover {
-  background-color: #32BCFA;
+  background-color: #38BDF8;
 }
 
 .btn-gold {
-  background-color: #FFC800;
-  border-color: #D9A700;
-  color: #4A3800;
+  background-color: #F59E0B;
+  border-color: #D97706;
+  color: #451A03;
 }
 .btn-gold:not(:disabled):hover {
-  background-color: #FFD229;
+  background-color: #FBBF24;
 }
 
 .btn-red {
-  background-color: #FF4B4B;
-  border-color: #D93030;
+  background-color: #EF4444;
+  border-color: #DC2626;
   color: #FFFFFF;
 }
 .btn-red:not(:disabled):hover {
-  background-color: #FF6161;
+  background-color: #F87171;
 }
 
 .btn-purple {
-  background-color: #CE82FF;
-  border-color: #A652DE;
+  background-color: #8B5CF6;
+  border-color: #7C3AED;
   color: #FFFFFF;
 }
 .btn-purple:not(:disabled):hover {
-  background-color: #D798FF;
+  background-color: #A78BFA;
 }
 
 .btn-white {
   background-color: #FFFFFF;
-  border: 2px solid #E5E5E5;
+  border: 2px solid #E2E8F0;
   border-bottom-width: 4px;
-  color: #4B4B4B;
+  color: #334155;
 }
 .btn-white:not(:disabled):hover {
-  background-color: #F7F7F7;
+  background-color: #F8FAFC;
 }
 
 /* Card surface */
 .card-chunky {
-  @apply bg-white rounded-3xl border-2 border-[#E5E5E5];
-  box-shadow: 0 4px 0 #E5E5E5;
+  @apply bg-white rounded-3xl border-2 border-[#E2E8F0];
+  box-shadow: 0 4px 0 #E2E8F0;
 }
 
 /* Animations */
@@ -100,8 +100,8 @@
 }
 
 @keyframes node-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(88, 204, 2, 0.45); }
-  70% { box-shadow: 0 0 0 14px rgba(88, 204, 2, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45); }
+  70% { box-shadow: 0 0 0 14px rgba(16, 185, 129, 0); }
 }
 
 .animate-sprout-bounce {

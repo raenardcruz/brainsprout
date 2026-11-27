@@ -126,13 +126,13 @@ const cardClasses = computed(() => {
     case 'highlight':
       return 'bg-sky-50 border-sky-200';
     case 'tip':
-      return 'bg-green-50 border-[#58CC02]/40';
+      return 'bg-green-50 border-[#10B981]/40';
     case 'warning':
       return 'bg-amber-50 border-amber-200';
     case 'analogy':
       return 'bg-purple-50 border-purple-200';
     default:
-      return 'bg-white border-[#E5E5E5]';
+      return 'bg-white border-[#E2E8F0]';
   }
 });
 
@@ -140,7 +140,7 @@ const badgeClasses = computed(() => {
   if (!comp.value || comp.value.component !== 'Badge') return '';
   switch (comp.value.tone) {
     case 'green':
-      return 'bg-green-100 text-[#2D6A00] border-green-300';
+      return 'bg-green-100 text-[#065F46] border-green-300';
     case 'gold':
       return 'bg-amber-100 text-amber-800 border-amber-300';
     case 'purple':
@@ -171,8 +171,8 @@ const calloutTheme = computed(() => {
       };
     case 'takeaway':
       return {
-        box: 'bg-green-50 border-[#58CC02]/40 text-[#1F4A00]',
-        title: 'text-[#46A302]',
+        box: 'bg-green-50 border-[#10B981]/40 text-[#064E3B]',
+        title: 'text-[#059669]',
         icon: BookmarkCheck,
       };
     default:
@@ -303,12 +303,12 @@ async function copyCode(code: string) {
     <!-- Text -->
     <h3
       v-else-if="comp.component === 'Text' && comp.variant === 'h3'"
-      class="font-display text-base font-bold text-[#3C3C3C] leading-snug"
+      class="font-display text-base font-bold text-[#1E293B] leading-snug"
       v-html="formatTutorInline(resolvedText)"
     />
     <h4
       v-else-if="comp.component === 'Text' && comp.variant === 'h4'"
-      class="font-display text-sm font-bold text-[#3C3C3C] leading-snug"
+      class="font-display text-sm font-bold text-[#1E293B] leading-snug"
       v-html="formatTutorInline(resolvedText)"
     />
     <p
@@ -322,7 +322,7 @@ async function copyCode(code: string) {
     ><code>{{ resolvedText }}</code></pre>
     <div
       v-else-if="comp.component === 'Text'"
-      class="text-sm font-semibold text-[#3C3C3C] leading-relaxed"
+      class="text-sm font-semibold text-[#1E293B] leading-relaxed"
       v-html="formatTutorInline(resolvedText)"
     />
 
@@ -348,7 +348,7 @@ async function copyCode(code: string) {
     <component
       :is="comp.ordered ? 'ol' : 'ul'"
       v-else-if="comp.component === 'List'"
-      class="space-y-1.5 pl-5 text-sm font-semibold text-[#3C3C3C]"
+      class="space-y-1.5 pl-5 text-sm font-semibold text-[#1E293B]"
       :class="comp.ordered ? 'list-decimal' : 'list-disc'"
     >
       <li
@@ -372,7 +372,7 @@ async function copyCode(code: string) {
           : comp.variant === 'secondary'
           ? 'btn-3d btn-white'
           : comp.variant === 'ghost'
-          ? 'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-extrabold text-[#1CB0F6] hover:bg-sky-50 cursor-pointer disabled:opacity-50'
+          ? 'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-extrabold text-[#0EA5E9] hover:bg-sky-50 cursor-pointer disabled:opacity-50'
           : 'btn-3d btn-blue',
       ]"
     >
@@ -400,13 +400,13 @@ async function copyCode(code: string) {
     <!-- Steps (interactive walkthrough) -->
     <div
       v-else-if="comp.component === 'Steps'"
-      class="rounded-2xl border-2 border-[#E5E5E5] bg-white p-3.5 space-y-2.5"
+      class="rounded-2xl border-2 border-[#E2E8F0] bg-white p-3.5 space-y-2.5"
     >
       <div class="flex items-center justify-between gap-2">
         <div class="text-xs font-extrabold uppercase tracking-wider text-gray-500">
           {{ comp.title || 'Step-by-Step Breakdown' }}
         </div>
-        <span class="text-[11px] font-extrabold text-[#46A302] bg-green-50 px-2 py-0.5 rounded-full">
+        <span class="text-[11px] font-extrabold text-[#059669] bg-green-50 px-2 py-0.5 rounded-full">
           {{ Object.values(completedSteps).filter(Boolean).length }} / {{ stepsList.length }} checked
         </span>
       </div>
@@ -418,7 +418,7 @@ async function copyCode(code: string) {
           class="rounded-xl border transition-colors"
           :class="
             completedSteps[idx]
-              ? 'border-[#58CC02]/50 bg-green-50/40'
+              ? 'border-[#10B981]/50 bg-green-50/40'
               : 'border-gray-200 bg-[#FAFBF8]'
           "
         >
@@ -429,8 +429,8 @@ async function copyCode(code: string) {
               class="w-6 h-6 rounded-full text-xs font-extrabold flex items-center justify-center shrink-0 border-2 cursor-pointer transition-colors"
               :class="
                 completedSteps[idx]
-                  ? 'bg-[#58CC02] border-[#46A302] text-white'
-                  : 'bg-white border-gray-300 text-gray-600 hover:border-[#58CC02]'
+                  ? 'bg-[#10B981] border-[#059669] text-white'
+                  : 'bg-white border-gray-300 text-gray-600 hover:border-[#10B981]'
               "
               :title="completedSteps[idx] ? 'Mark unreviewed' : 'Mark step understood'"
             >
@@ -442,7 +442,7 @@ async function copyCode(code: string) {
               @click="toggleStep(idx)"
               class="flex-1 flex items-center justify-between gap-2 text-left cursor-pointer"
             >
-              <span class="text-xs font-extrabold text-[#3C3C3C]">{{ step.title }}</span>
+              <span class="text-xs font-extrabold text-[#1E293B]">{{ step.title }}</span>
               <ChevronDown v-if="expandedSteps[idx]" class="w-4 h-4 text-gray-400 shrink-0" />
               <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
             </button>
@@ -490,21 +490,21 @@ async function copyCode(code: string) {
       class="rounded-2xl border-2 p-4 cursor-pointer transition-all select-none shadow-xs"
       :class="
         flipped
-          ? 'bg-gradient-to-br from-green-50 to-emerald-50 border-[#58CC02]'
-          : 'bg-gradient-to-br from-white to-sky-50 border-[#1CB0F6]'
+          ? 'bg-gradient-to-br from-green-50 to-emerald-50 border-[#10B981]'
+          : 'bg-gradient-to-br from-white to-sky-50 border-[#0EA5E9]'
       "
     >
       <div class="flex items-center justify-between gap-2 mb-2">
         <span
           class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider"
-          :class="flipped ? 'bg-[#58CC02] text-white' : 'bg-[#1CB0F6] text-white'"
+          :class="flipped ? 'bg-[#10B981] text-white' : 'bg-[#0EA5E9] text-white'"
         >
           {{ flipped ? 'Back · Answer' : 'Front · Prompt' }}
         </span>
         <span class="text-[11px] font-bold text-gray-500">Tap to flip</span>
       </div>
       <div
-        class="text-sm font-bold text-[#3C3C3C] leading-relaxed"
+        class="text-sm font-bold text-[#1E293B] leading-relaxed"
         v-html="formatTutorInline(flipped ? (comp.back || '') : (comp.front || ''))"
       />
       <div v-if="comp.hint && !flipped" class="mt-2.5 pt-2 border-t border-sky-200/70">
@@ -548,7 +548,7 @@ async function copyCode(code: string) {
       </button>
       <div
         v-if="revealed"
-        class="px-3.5 pb-3 pt-1 text-sm font-semibold text-[#3C3C3C] border-t border-amber-200/70 leading-relaxed"
+        class="px-3.5 pb-3 pt-1 text-sm font-semibold text-[#1E293B] border-t border-amber-200/70 leading-relaxed"
         v-html="formatTutorInline(revealContent)"
       />
     </div>
@@ -556,7 +556,7 @@ async function copyCode(code: string) {
     <!-- MiniQuiz (interactive instant self-check) -->
     <div
       v-else-if="comp.component === 'MiniQuiz'"
-      class="rounded-2xl border-2 border-[#E5E5E5] bg-white p-3.5 space-y-2.5"
+      class="rounded-2xl border-2 border-[#E2E8F0] bg-white p-3.5 space-y-2.5"
     >
       <div class="flex items-center justify-between gap-2">
         <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 text-[10px] font-extrabold uppercase tracking-wider">
@@ -574,7 +574,7 @@ async function copyCode(code: string) {
       </div>
 
       <div
-        class="text-sm font-extrabold text-[#3C3C3C] leading-snug"
+        class="text-sm font-extrabold text-[#1E293B] leading-snug"
         v-html="formatTutorInline(comp.question || '')"
       />
 
@@ -588,17 +588,17 @@ async function copyCode(code: string) {
           class="w-full text-left px-3 py-2 rounded-xl border-2 text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer disabled:cursor-default"
           :class="
             selectedQuizIdx === null
-              ? 'border-gray-200 bg-[#FAFBF8] hover:border-[#1CB0F6] hover:bg-sky-50'
+              ? 'border-gray-200 bg-[#FAFBF8] hover:border-[#0EA5E9] hover:bg-sky-50'
               : idx === quizCorrectIndex
-              ? 'border-[#58CC02] bg-[#D7FFB8] text-[#2D6A00]'
+              ? 'border-[#10B981] bg-[#D1FAE5] text-[#065F46]'
               : selectedQuizIdx === idx
-              ? 'border-[#FF4B4B] bg-[#FFDFE0] text-[#9E1C1C]'
+              ? 'border-[#EF4444] bg-[#FEE2E2] text-[#991B1B]'
               : 'border-gray-200 bg-gray-50 opacity-65'
           "
         >
           <span v-html="formatTutorInline(opt)" />
-          <CheckCircle2 v-if="selectedQuizIdx !== null && idx === quizCorrectIndex" class="w-4 h-4 text-[#58CC02] shrink-0" />
-          <XCircle v-else-if="selectedQuizIdx === idx && idx !== quizCorrectIndex" class="w-4 h-4 text-[#FF4B4B] shrink-0" />
+          <CheckCircle2 v-if="selectedQuizIdx !== null && idx === quizCorrectIndex" class="w-4 h-4 text-[#10B981] shrink-0" />
+          <XCircle v-else-if="selectedQuizIdx === idx && idx !== quizCorrectIndex" class="w-4 h-4 text-[#EF4444] shrink-0" />
         </button>
       </div>
 
@@ -607,7 +607,7 @@ async function copyCode(code: string) {
         class="p-2.5 rounded-xl text-xs font-semibold leading-relaxed"
         :class="
           selectedQuizIdx === quizCorrectIndex
-            ? 'bg-green-50 text-[#2D6A00]'
+            ? 'bg-green-50 text-[#065F46]'
             : 'bg-rose-50 text-rose-900'
         "
         v-html="formatTutorInline(comp.explanation)"
@@ -626,7 +626,7 @@ async function copyCode(code: string) {
           @click="copyCode(comp.code || '')"
           class="inline-flex items-center gap-1 hover:text-white cursor-pointer"
         >
-          <Check v-if="copiedCode" class="w-3.5 h-3.5 text-[#58CC02]" />
+          <Check v-if="copiedCode" class="w-3.5 h-3.5 text-[#10B981]" />
           <Copy v-else class="w-3.5 h-3.5" />
           {{ copiedCode ? 'Copied' : 'Copy' }}
         </button>
@@ -645,9 +645,9 @@ async function copyCode(code: string) {
         type="button"
         :disabled="disabled"
         @click="audio.sfx.playClick(); emit('trigger', comp.id, chip.action, chip.label)"
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border-2 border-sky-200 hover:border-[#1CB0F6] hover:bg-sky-50 text-xs font-extrabold text-sky-700 transition-colors cursor-pointer disabled:opacity-50"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border-2 border-sky-200 hover:border-[#0EA5E9] hover:bg-sky-50 text-xs font-extrabold text-sky-700 transition-colors cursor-pointer disabled:opacity-50"
       >
-        <Sparkles class="w-3 h-3 text-[#1CB0F6]" />
+        <Sparkles class="w-3 h-3 text-[#0EA5E9]" />
         {{ chip.label }}
       </button>
     </div>

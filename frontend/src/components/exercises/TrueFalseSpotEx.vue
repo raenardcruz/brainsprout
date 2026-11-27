@@ -24,9 +24,9 @@ function choose(val: boolean) {
 
 <template>
   <div class="space-y-5">
-    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#3C3C3C]">{{ exercise.prompt }}</h2>
+    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
 
-    <div class="card-chunky p-4 sm:p-6 text-base sm:text-lg font-bold text-[#3C3C3C] leading-relaxed bg-amber-50/40">
+    <div class="card-chunky p-4 sm:p-6 text-base sm:text-lg font-bold text-[#1E293B] leading-relaxed bg-amber-50/40">
       “{{ exercise.statement }}”
 
       <div
@@ -36,7 +36,7 @@ function choose(val: boolean) {
         <div class="text-rose-600 font-extrabold">
           Flawed part: <span class="underline">{{ exercise.flawed_segment }}</span>
         </div>
-        <div v-if="exercise.correction" class="text-[#46A302] font-extrabold">
+        <div v-if="exercise.correction" class="text-[#059669] font-extrabold">
           Correction: {{ exercise.correction }}
         </div>
       </div>
@@ -50,12 +50,12 @@ function choose(val: boolean) {
         class="p-4 sm:p-5 rounded-2xl border-2 border-b-4 font-extrabold text-base sm:text-lg flex items-center justify-center gap-2 transition-all cursor-pointer"
         :class="[
           checked && exercise.is_true
-            ? 'border-[#58CC02] bg-green-50 text-[#2D6A00]'
+            ? 'border-[#10B981] bg-green-50 text-[#065F46]'
             : checked && selected === true && !exercise.is_true
-            ? 'border-[#FF4B4B] bg-rose-50 text-rose-700 animate-shake'
+            ? 'border-[#EF4444] bg-rose-50 text-rose-700 animate-shake'
             : selected === true
-            ? 'border-[#1CB0F6] bg-sky-50 text-sky-900'
-            : 'border-[#E5E5E5] bg-white hover:bg-gray-50',
+            ? 'border-[#0EA5E9] bg-sky-50 text-sky-900'
+            : 'border-[#E2E8F0] bg-white hover:bg-gray-50',
         ]"
       >
         <CheckCircle2 class="w-6 h-6" />
@@ -69,12 +69,12 @@ function choose(val: boolean) {
         class="p-4 sm:p-5 rounded-2xl border-2 border-b-4 font-extrabold text-base sm:text-lg flex items-center justify-center gap-2 transition-all cursor-pointer"
         :class="[
           checked && !exercise.is_true
-            ? 'border-[#58CC02] bg-green-50 text-[#2D6A00]'
+            ? 'border-[#10B981] bg-green-50 text-[#065F46]'
             : checked && selected === false && exercise.is_true
-            ? 'border-[#FF4B4B] bg-rose-50 text-rose-700 animate-shake'
+            ? 'border-[#EF4444] bg-rose-50 text-rose-700 animate-shake'
             : selected === false
-            ? 'border-[#1CB0F6] bg-sky-50 text-sky-900'
-            : 'border-[#E5E5E5] bg-white hover:bg-gray-50',
+            ? 'border-[#0EA5E9] bg-sky-50 text-sky-900'
+            : 'border-[#E2E8F0] bg-white hover:bg-gray-50',
         ]"
       >
         <XCircle class="w-6 h-6" />

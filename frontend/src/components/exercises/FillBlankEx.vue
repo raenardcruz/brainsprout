@@ -58,7 +58,7 @@ function isWordUsed(word: string): boolean {
 
 <template>
   <div class="space-y-5 sm:space-y-6">
-    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#3C3C3C]">{{ exercise.prompt }}</h2>
+    <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
 
     <!-- Sentence with interactive blanks -->
     <div class="card-chunky p-4 sm:p-6 text-base sm:text-lg font-bold leading-loose flex flex-wrap items-center gap-2">
@@ -74,11 +74,11 @@ function isWordUsed(word: string): boolean {
             checked &&
             filled[idx]?.trim().toLowerCase() ===
               exercise.correct_answers[idx]?.trim().toLowerCase()
-              ? 'border-[#58CC02] bg-green-50 text-[#2D6A00]'
+              ? 'border-[#10B981] bg-green-50 text-[#065F46]'
               : checked
-              ? 'border-[#FF4B4B] bg-rose-50 text-rose-700'
+              ? 'border-[#EF4444] bg-rose-50 text-rose-700'
               : filled[idx]
-              ? 'border-[#1CB0F6] bg-sky-50 text-sky-900'
+              ? 'border-[#0EA5E9] bg-sky-50 text-sky-900'
               : 'border-dashed border-gray-300 bg-gray-50 text-gray-400',
           ]"
         >

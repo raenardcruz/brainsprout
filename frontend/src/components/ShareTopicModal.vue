@@ -123,14 +123,14 @@ async function copyLink() {
         <button
           @click="tab = 'user'"
           class="py-2 rounded-xl text-sm font-extrabold cursor-pointer"
-          :class="tab === 'user' ? 'bg-white shadow-xs text-[#3C3C3C]' : 'text-gray-500'"
+          :class="tab === 'user' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
         >
           Share with User
         </button>
         <button
           @click="tab = 'link'"
           class="py-2 rounded-xl text-sm font-extrabold cursor-pointer"
-          :class="tab === 'link' ? 'bg-white shadow-xs text-[#3C3C3C]' : 'text-gray-500'"
+          :class="tab === 'link' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
         >
           Share Link
         </button>
@@ -149,7 +149,7 @@ async function copyLink() {
             v-model="identifier"
             type="text"
             placeholder="Username or email"
-            class="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] focus:border-[#1CB0F6] outline-none font-bold text-sm"
+            class="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#0EA5E9] outline-none font-bold text-sm"
           />
           <button type="submit" class="btn-3d btn-blue px-4 py-2.5 text-xs shrink-0">
             <UserPlus class="w-4 h-4" />
@@ -196,7 +196,7 @@ async function copyLink() {
             class="px-4 py-2 rounded-xl font-extrabold text-xs cursor-pointer"
             :class="
               shares.share_link_enabled
-                ? 'bg-[#58CC02] text-white'
+                ? 'bg-[#10B981] text-white'
                 : 'bg-gray-200 text-gray-600'
             "
           >

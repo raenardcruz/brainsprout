@@ -318,8 +318,8 @@ async function savePersonalPrefs() {
       class="p-4 rounded-2xl border-2 flex items-center gap-2.5 text-sm font-bold"
       :class="
         statusMsg.type === 'ok'
-          ? 'bg-green-50 border-[#58CC02] text-[#2D6A00]'
-          : 'bg-rose-50 border-[#FF4B4B] text-rose-700'
+          ? 'bg-green-50 border-[#10B981] text-[#065F46]'
+          : 'bg-rose-50 border-[#EF4444] text-rose-700'
       "
     >
       <CheckCircle2 v-if="statusMsg.type === 'ok'" class="w-5 h-5 shrink-0" />
@@ -330,7 +330,7 @@ async function savePersonalPrefs() {
     <!-- Personal Preferences -->
     <section class="card-chunky p-4 sm:p-6 space-y-5">
       <div class="flex items-center gap-2 font-display text-xl font-bold">
-        <Volume2 class="w-5 h-5 text-[#58CC02]" />
+        <Volume2 class="w-5 h-5 text-[#10B981]" />
         Learner & Sound Preferences
       </div>
 
@@ -340,14 +340,14 @@ async function savePersonalPrefs() {
           <input
             v-model="displayName"
             type="text"
-            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm outline-none focus:border-[#58CC02]"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm outline-none focus:border-[#10B981]"
           />
         </div>
         <div>
           <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">Daily XP Goal</label>
           <select
             v-model.number="dailyXpGoal"
-            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm bg-white outline-none focus:border-[#58CC02]"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm bg-white outline-none focus:border-[#10B981]"
           >
             <option :value="20">Casual (20 XP / day)</option>
             <option :value="50">Regular (50 XP / day)</option>
@@ -363,7 +363,7 @@ async function savePersonalPrefs() {
             type="button"
             @click="audio.toggleMute()"
             class="px-4 py-2 rounded-xl font-extrabold text-xs cursor-pointer"
-            :class="audio.enabled ? 'bg-[#58CC02] text-white' : 'bg-gray-200 text-gray-600'"
+            :class="audio.enabled ? 'bg-[#10B981] text-white' : 'bg-gray-200 text-gray-600'"
           >
             {{ audio.enabled ? 'SFX ON' : 'SFX MUTED' }}
           </button>
@@ -377,7 +377,7 @@ async function savePersonalPrefs() {
             step="0.05"
             :value="audio.volume"
             @input="(e) => audio.updateSettings(audio.enabled, Number((e.target as HTMLInputElement).value), false)"
-            class="accent-[#58CC02] w-32 flex-1 sm:flex-initial"
+            class="accent-[#10B981] w-32 flex-1 sm:flex-initial"
           />
           <button
             type="button"
@@ -401,7 +401,7 @@ async function savePersonalPrefs() {
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div class="flex items-center gap-2 font-display text-xl font-bold">
-            <Users class="w-5 h-5 text-[#1CB0F6]" />
+            <Users class="w-5 h-5 text-[#0EA5E9]" />
             User Access & AI Approvals
             <span
               v-if="pendingUsersCount > 0"
@@ -443,7 +443,7 @@ async function savePersonalPrefs() {
         >
           <div class="space-y-0.5 min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-extrabold text-sm text-[#3C3C3C]">{{ u.display_name }}</span>
+              <span class="font-extrabold text-sm text-[#1E293B]">{{ u.display_name }}</span>
               <code class="text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-700">@{{ u.username }}</code>
               <span
                 v-if="u.is_admin"
@@ -454,7 +454,7 @@ async function savePersonalPrefs() {
               </span>
               <span
                 v-else-if="u.ai_approved"
-                class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-green-100 text-[#2D6A00]"
+                class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-green-100 text-[#065F46]"
               >
                 <CheckCircle2 class="w-3 h-3" />
                 AI Approved
@@ -503,7 +503,7 @@ async function savePersonalPrefs() {
     <section class="card-chunky p-4 sm:p-6 space-y-6">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div class="flex items-center gap-2 font-display text-xl font-bold">
-          <KeyRound class="w-5 h-5 text-[#1CB0F6] shrink-0" />
+          <KeyRound class="w-5 h-5 text-[#0EA5E9] shrink-0" />
           Global Gemini AI & Image Storage
         </div>
         <span
@@ -531,7 +531,7 @@ async function savePersonalPrefs() {
               type="password"
               :disabled="!isAdmin"
               :placeholder="settingsStore.settings?.has_gemini_api_key ? 'Enter new key to replace saved key...' : 'AIza...'"
-              class="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm outline-none focus:border-[#1CB0F6] disabled:bg-gray-50"
+              class="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm outline-none focus:border-[#0EA5E9] disabled:bg-gray-50"
             />
             <button
               v-if="isAdmin"
@@ -552,7 +552,7 @@ async function savePersonalPrefs() {
           <select
             v-model="activeTextModelId"
             :disabled="!isAdmin"
-            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm bg-white disabled:bg-gray-50"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm bg-white disabled:bg-gray-50"
           >
             <option v-for="m in textModels" :key="m.id" :value="m.model_id">
               {{ m.display_name }} ({{ m.model_id }})
@@ -567,7 +567,7 @@ async function savePersonalPrefs() {
           <select
             v-model="activeImageModelId"
             :disabled="!isAdmin"
-            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm bg-white disabled:bg-gray-50"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm bg-white disabled:bg-gray-50"
           >
             <option v-for="m in imageModels" :key="m.id" :value="m.model_id">
               {{ m.display_name }} ({{ m.model_id }})
@@ -585,7 +585,7 @@ async function savePersonalPrefs() {
               :disabled="!isAdmin"
               @click="imageMode = 'auto'"
               class="py-2 rounded-xl border-2 font-extrabold text-xs cursor-pointer"
-              :class="imageMode === 'auto' ? 'border-[#58CC02] bg-green-50 text-[#46A302]' : 'border-[#E5E5E5] text-gray-500'"
+              :class="imageMode === 'auto' ? 'border-[#10B981] bg-green-50 text-[#059669]' : 'border-[#E2E8F0] text-gray-500'"
             >
               Smart Auto
             </button>
@@ -594,7 +594,7 @@ async function savePersonalPrefs() {
               :disabled="!isAdmin"
               @click="imageMode = 'off'"
               class="py-2 rounded-xl border-2 font-extrabold text-xs cursor-pointer"
-              :class="imageMode === 'off' ? 'border-[#FF4B4B] bg-rose-50 text-rose-700' : 'border-[#E5E5E5] text-gray-500'"
+              :class="imageMode === 'off' ? 'border-[#EF4444] bg-rose-50 text-rose-700' : 'border-[#E2E8F0] text-gray-500'"
             >
               Off (0 Tokens)
             </button>
@@ -611,7 +611,7 @@ async function savePersonalPrefs() {
             min="0"
             max="3"
             :disabled="!isAdmin || imageMode === 'off'"
-            class="w-full accent-[#58CC02]"
+            class="w-full accent-[#10B981]"
           />
           <div class="flex justify-between text-[11px] font-bold text-gray-400">
             <span>0</span><span>1</span><span>2 (recommended)</span><span>3</span>
@@ -632,7 +632,7 @@ async function savePersonalPrefs() {
               :disabled="!isAdmin"
               @click="storageProvider = 'local'"
               class="px-3 py-1.5 rounded-xl border-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-              :class="storageProvider === 'local' ? 'border-[#58CC02] bg-green-50 text-[#46A302]' : 'border-[#E5E5E5] text-gray-500'"
+              :class="storageProvider === 'local' ? 'border-[#10B981] bg-green-50 text-[#059669]' : 'border-[#E2E8F0] text-gray-500'"
             >
               <HardDrive class="w-3.5 h-3.5" />
               Local Disk
@@ -642,7 +642,7 @@ async function savePersonalPrefs() {
               :disabled="!isAdmin"
               @click="storageProvider = 'r2'"
               class="px-3 py-1.5 rounded-xl border-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-              :class="storageProvider === 'r2' ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-[#E5E5E5] text-gray-500'"
+              :class="storageProvider === 'r2' ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-[#E2E8F0] text-gray-500'"
             >
               <Cloud class="w-3.5 h-3.5" />
               Cloudflare R2
@@ -739,7 +739,7 @@ async function savePersonalPrefs() {
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div class="flex items-center gap-2 font-display text-xl font-bold">
-            <Sparkles class="w-5 h-5 text-[#CE82FF]" />
+            <Sparkles class="w-5 h-5 text-[#8B5CF6]" />
             Gemini Model Manager
           </div>
           <p class="text-xs font-bold text-gray-500">
@@ -794,14 +794,14 @@ async function savePersonalPrefs() {
           type="text"
           placeholder="Model ID (e.g. gemini-nano-banana-2.1)"
           required
-          class="sm:col-span-4 px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-[#CE82FF]"
+          class="sm:col-span-4 px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-[#8B5CF6]"
         />
         <input
           v-model="newDisplayName"
           type="text"
           placeholder="Display Name"
           required
-          class="sm:col-span-3 px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-[#CE82FF]"
+          class="sm:col-span-3 px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-[#8B5CF6]"
         />
         <select
           v-model="newModelType"
@@ -854,7 +854,7 @@ async function savePersonalPrefs() {
 
           <div v-if="isAdmin" class="flex items-center gap-1.5 shrink-0">
             <template v-if="editingId === m.id">
-              <button @click="saveEdit(m.id)" class="p-2 rounded-xl bg-green-50 text-[#46A302] cursor-pointer">
+              <button @click="saveEdit(m.id)" class="p-2 rounded-xl bg-green-50 text-[#059669] cursor-pointer">
                 <Check class="w-4 h-4" />
               </button>
               <button @click="editingId = null" class="p-2 rounded-xl bg-gray-100 text-gray-500 cursor-pointer">
