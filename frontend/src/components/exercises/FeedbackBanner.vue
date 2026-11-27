@@ -8,6 +8,7 @@ defineProps<{
   explanation: string;
   misconceptionNote?: string;
   buttonLabel?: string;
+  title?: string;
 }>();
 
 const emit = defineEmits<{
@@ -32,7 +33,7 @@ const emit = defineEmits<{
           <div class="flex items-center gap-2 font-display text-xl font-bold">
             <CheckCircle2 v-if="isCorrect" class="w-6 h-6 text-[#10B981]" />
             <AlertTriangle v-else class="w-6 h-6 text-[#EF4444]" />
-            <span>{{ isCorrect ? 'Awesome!' : 'Not quite — here is why:' }}</span>
+            <span>{{ title || (isCorrect ? 'Awesome!' : 'Not quite — here is why:') }}</span>
           </div>
           <p class="text-sm font-bold leading-snug">{{ explanation }}</p>
           <p

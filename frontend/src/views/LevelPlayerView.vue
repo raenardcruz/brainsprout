@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import confetti from 'canvas-confetti';
-import { Heart, Flame, X, Star, RotateCcw, Sparkles } from 'lucide-vue-next';
+import { Heart, Flame, X, Star, RotateCcw, Sparkles, CheckCircle2 } from 'lucide-vue-next';
 
 import ConceptCardView from '../components/exercises/ConceptCard.vue';
 import MultipleChoiceEx from '../components/exercises/MultipleChoiceEx.vue';
@@ -10,6 +10,7 @@ import FillBlankEx from '../components/exercises/FillBlankEx.vue';
 import MatchPairsEx from '../components/exercises/MatchPairsEx.vue';
 import OrderSequenceEx from '../components/exercises/OrderSequenceEx.vue';
 import TrueFalseSpotEx from '../components/exercises/TrueFalseSpotEx.vue';
+import GuidedActivityEx from '../components/exercises/GuidedActivityEx.vue';
 import FeedbackBanner from '../components/exercises/FeedbackBanner.vue';
 import SproutMascot from '../components/SproutMascot.vue';
 import AiTutorBubble from '../components/AiTutorBubble.vue';
@@ -77,6 +78,7 @@ const canCheck = computed(() => {
   if (ex.type === 'fill_blank') return fillAnswers.value.length > 0 && fillAnswers.value.every((a) => Boolean(a));
   if (ex.type === 'order_sequence') return orderedItems.value.length > 0;
   if (ex.type === 'true_false_spot') return tfChoice.value !== null;
+  if (ex.type === 'guided_activity') return true;
   return false; // match_pairs auto-completes via event
 });
 
@@ -210,13 +212,18 @@ function evaluateExercise(ex: Exercise): boolean {
   if (ex.type === 'true_false_spot') {
     return tfChoice.value === ex.is_true;
   }
+  if (ex.type === 'guided_activity') {
+    return true;
+  }
   return true;
 }
 
 function handleAnswerOutcome(ex: Exercise, isCorrect: boolean, isRetry = false) {
   checked.value = true;
   lastCorrect.value = isCorrect;
-  lastExplanation.value = ex.explanation;
+  lastExplanation.value =
+    ex.explanation ||
+    (ex.type === 'guided_activity' ? 'Great work completing this hands-on activity!' : '');
   lastMisconception.value = ex.misconception_note || '';
 
   if (isCorrect) {
@@ -482,6 +489,12 @@ async function triggerImageRetry() {
             :checked="checked"
             @select="(v) => (tfChoice = v)"
           />
+
+          <GuidedActivityEx
+            v-else-if="currentStep.exercise.type === 'guided_activity'"
+            :exercise="currentStep.exercise"
+            :checked="checked"
+          />
         </template>
       </div>
     </main>
@@ -500,6 +513,14 @@ async function triggerImageRetry() {
           Got It, Next
         </button>
         <button
+          v-else-if="currentStep.exercise.type === 'guided_activity'"
+          @click="checkCurrent"
+          class="btn-3d btn-green px-8 py-3 text-sm w-full sm:w-auto"
+        >
+          <CheckCircle2 class="w-4 h-4" />
+          Done with Exercise
+        </button>
+        <button
           v-else-if="currentStep.exercise.type !== 'match_pairs'"
           :disabled="!canCheck"
           @click="checkCurrent"
@@ -514,6 +535,7 @@ async function triggerImageRetry() {
     <FeedbackBanner
       :visible="checked && !finished && !outOfHearts"
       :is-correct="lastCorrect"
+      :title="currentStep?.kind === 'exercise' && currentStep.exercise.type === 'guided_activity' ? 'Exercise Completed!' : undefined"
       :explanation="lastExplanation"
       :misconception-note="lastMisconception"
       @continue="advanceStep"

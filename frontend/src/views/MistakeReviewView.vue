@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { X, Heart, RotateCcw } from 'lucide-vue-next';
+import { X, Heart, RotateCcw, CheckCircle2 } from 'lucide-vue-next';
 import MultipleChoiceEx from '../components/exercises/MultipleChoiceEx.vue';
 import FillBlankEx from '../components/exercises/FillBlankEx.vue';
 import MatchPairsEx from '../components/exercises/MatchPairsEx.vue';
 import OrderSequenceEx from '../components/exercises/OrderSequenceEx.vue';
 import TrueFalseSpotEx from '../components/exercises/TrueFalseSpotEx.vue';
+import GuidedActivityEx from '../components/exercises/GuidedActivityEx.vue';
 import FeedbackBanner from '../components/exercises/FeedbackBanner.vue';
 import SproutMascot from '../components/SproutMascot.vue';
 import AiTutorBubble from '../components/AiTutorBubble.vue';
@@ -45,6 +46,7 @@ const canCheck = computed(() => {
   if (ex.type === 'fill_blank') return fillAnswers.value.length > 0 && fillAnswers.value.every(Boolean);
   if (ex.type === 'order_sequence') return orderedItems.value.length > 0;
   if (ex.type === 'true_false_spot') return tfChoice.value !== null;
+  if (ex.type === 'guided_activity') return true;
   return false;
 });
 
@@ -75,6 +77,7 @@ function evalEx(ex: Exercise): boolean {
   }
   if (ex.type === 'order_sequence') return ex.items.every((it, i) => orderedItems.value[i] === it);
   if (ex.type === 'true_false_spot') return tfChoice.value === ex.is_true;
+  if (ex.type === 'guided_activity') return true;
   return true;
 }
 
@@ -83,7 +86,11 @@ async function recordOutcome(wasCorrect: boolean) {
   if (!item) return;
   checked.value = true;
   lastCorrect.value = wasCorrect;
-  lastExplanation.value = item.exercise_snapshot.explanation;
+  lastExplanation.value =
+    item.exercise_snapshot.explanation ||
+    (item.exercise_snapshot.type === 'guided_activity'
+      ? 'Great work completing this hands-on activity!'
+      : '');
   lastMisconception.value = item.exercise_snapshot.misconception_note || '';
 
   if (wasCorrect) {
@@ -231,6 +238,11 @@ const tutorBottomOffsetClass = computed(() => {
           :checked="checked"
           @select="(v) => (tfChoice = v)"
         />
+        <GuidedActivityEx
+          v-else-if="current.exercise_snapshot.type === 'guided_activity'"
+          :exercise="current.exercise_snapshot"
+          :checked="checked"
+        />
       </div>
     </main>
 
@@ -239,7 +251,20 @@ const tutorBottomOffsetClass = computed(() => {
       class="fixed bottom-0 inset-x-0 bg-white border-t-2 border-[#E2E8F0] p-4"
     >
       <div class="max-w-3xl mx-auto flex justify-end">
-        <button :disabled="!canCheck" @click="checkAnswer" class="btn-3d btn-blue px-8 py-3 text-sm w-full sm:w-auto">
+        <button
+          v-if="current.exercise_snapshot.type === 'guided_activity'"
+          @click="checkAnswer"
+          class="btn-3d btn-green px-8 py-3 text-sm w-full sm:w-auto"
+        >
+          <CheckCircle2 class="w-4 h-4" />
+          Done with Exercise
+        </button>
+        <button
+          v-else
+          :disabled="!canCheck"
+          @click="checkAnswer"
+          class="btn-3d btn-blue px-8 py-3 text-sm w-full sm:w-auto"
+        >
           Check Answer
         </button>
       </div>
@@ -248,6 +273,7 @@ const tutorBottomOffsetClass = computed(() => {
     <FeedbackBanner
       :visible="checked && !done"
       :is-correct="lastCorrect"
+      :title="current?.exercise_snapshot.type === 'guided_activity' ? 'Exercise Completed!' : undefined"
       :explanation="lastExplanation"
       :misconception-note="lastMisconception"
       @continue="nextItem"

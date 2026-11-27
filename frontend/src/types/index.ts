@@ -121,6 +121,21 @@ export interface OrderSequenceExercise {
   hint?: string | null;
 }
 
+export type ActivityMode = 'auto' | 'hands_on' | 'quiz_only';
+
+export interface TopicDocumentMeta {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+}
+
+export interface TopicDocumentUploadInput {
+  filename: string;
+  mime_type: string;
+  content_base64: string;
+}
+
 export interface TrueFalseSpotExercise {
   type: 'true_false_spot';
   id: string;
@@ -134,12 +149,29 @@ export interface TrueFalseSpotExercise {
   hint?: string | null;
 }
 
+export interface GuidedActivityExercise {
+  type: 'guided_activity';
+  id: string;
+  prompt: string;
+  category: string;
+  instruction: string;
+  steps: string[];
+  starter_code?: string | null;
+  language?: string | null;
+  expected_output?: string | null;
+  estimated_minutes?: number | null;
+  explanation: string;
+  misconception_note: string;
+  hint?: string | null;
+}
+
 export type Exercise =
   | MultipleChoiceExercise
   | FillBlankExercise
   | MatchPairsExercise
   | OrderSequenceExercise
-  | TrueFalseSpotExercise;
+  | TrueFalseSpotExercise
+  | GuidedActivityExercise;
 
 export interface LevelContentJson {
   concept_cards: ConceptCard[];
@@ -192,6 +224,8 @@ export interface TopicSummary {
   icon_emoji: string;
   accent_color: string;
   learning_goal: string;
+  activity_mode: ActivityMode;
+  document_count: number;
   generation_status: 'generating' | 'ready' | 'partial_failed';
   share_code: string;
   share_link_enabled: boolean;
@@ -218,6 +252,7 @@ export interface TopicDetail {
   icon_emoji: string;
   accent_color: string;
   learning_goal: string;
+  activity_mode: ActivityMode;
   generation_status: 'generating' | 'ready' | 'partial_failed';
   share_code: string;
   share_link_enabled: boolean;
@@ -225,6 +260,7 @@ export interface TopicDetail {
   enrollment_score: number;
   levels_completed: number;
   due_mistakes_count: number;
+  documents: TopicDocumentMeta[];
   units: UnitDto[];
 }
 

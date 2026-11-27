@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{header, HeaderValue, Method, StatusCode},
     response::Response,
     routing::{delete, get, patch, post},
@@ -143,7 +143,9 @@ async fn main() {
         // Topics & Background Generation
         .route(
             "/api/topics",
-            get(routes::topics::list_topics).post(routes::topics::create_topic),
+            get(routes::topics::list_topics)
+                .post(routes::topics::create_topic)
+                .layer(DefaultBodyLimit::max(20 * 1024 * 1024)),
         )
         .route(
             "/api/topics/{id}",

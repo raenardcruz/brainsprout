@@ -2,9 +2,11 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { apiRequest } from '../api/client';
 import type {
+  ActivityMode,
   MistakeReviewItem,
   PendingShareInvite,
   TopicDetail,
+  TopicDocumentUploadInput,
   TopicSummary,
 } from '../types';
 
@@ -36,6 +38,8 @@ export const useTopicsStore = defineStore('topics', () => {
     difficulty: string;
     learning_goal: string;
     units_count: number;
+    activity_mode?: ActivityMode;
+    documents?: TopicDocumentUploadInput[];
   }) {
     const created = await apiRequest<{ id: string }>('/topics', {
       method: 'POST',

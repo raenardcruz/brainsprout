@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Rounded badge background for contrast on both light and dark browser tabs -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#ECFDF5" stroke="#10B981" stroke-width="3" />
+
+  <!-- Top stem -->
+  <path d="M32 19 C32 13, 32 10, 32 8" stroke="#059669" stroke-width="3.5" stroke-linecap="round" />
+
+  <!-- Left leaf -->
+  <path
+    d="M32 14 C22 5, 12 9, 16 18 C19 23, 27 20, 32 15 Z"
+    fill="#34D399"
+    stroke="#059669"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+
+  <!-- Right leaf -->
+  <path
+    d="M32 14 C42 4, 52 9, 48 18 C45 23, 37 20, 32 15 Z"
+    fill="#10B981"
+    stroke="#059669"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+
+  <!-- Sprout body -->
+  <rect
+    x="13"
+    y="18"
+    width="38"
+    height="38"
+    rx="19"
+    fill="#10B981"
+    stroke="#059669"
+    stroke-width="2.5"
+  />
+
+  <!-- Belly highlight -->
+  <ellipse cx="32" cy="43" rx="11.5" ry="9" fill="#6EE7B7" />
+
+  <!-- Cheeks -->
+  <circle cx="20.5" cy="38" r="2.8" fill="#FB923C" fill-opacity="0.55" />
+  <circle cx="43.5" cy="38" r="2.8" fill="#FB923C" fill-opacity="0.55" />
+
+  <!-- Eyes -->
+  <circle cx="24.5" cy="32.5" r="3.4" fill="#FFFFFF" />
+  <circle cx="25" cy="32.5" r="1.9" fill="#1E293B" />
+  <circle cx="39.5" cy="32.5" r="3.4" fill="#FFFFFF" />
+  <circle cx="40" cy="32.5" r="1.9" fill="#1E293B" />
+
+  <!-- Smile -->
+  <path d="M26.5 39.5 Q32 45 37.5 39.5" stroke="#1E293B" stroke-width="2.4" stroke-linecap="round" fill="none" />
+</svg>

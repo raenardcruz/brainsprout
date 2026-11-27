@@ -1,3 +1,4 @@
+pub mod documents;
 pub mod gemini;
 pub mod generator;
 pub mod prompts;

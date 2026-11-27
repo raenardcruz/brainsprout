@@ -14,10 +14,14 @@ use crate::{
             LlmA2uiResponse,
         },
         curriculum::{ConceptCard, Exercise, LevelContentJson},
-        topic::{LevelRow, TopicRow, UnitRow},
+        topic::{LevelRow, TopicDocumentRow, TopicRow, UnitRow},
     },
     services::{
-        gemini::{chat_json, chat_text, resolve_runtime_ai_config, ChatTurn},
+        documents::stored_docs_to_gemini_parts,
+        gemini::{
+            chat_json_with_context_parts, chat_text_with_context_parts, resolve_runtime_ai_config,
+            ChatTurn,
+        },
         prompts::{tutor_system_prompt, TutorContext},
     },
     state::AppState,
@@ -223,6 +227,41 @@ fn format_exercise(ex: &Exercise, checked: bool, user_was_correct: Option<bool>)
                 correction
             )
         }
+        Exercise::GuidedActivity {
+            prompt,
+            category,
+            instruction,
+            steps,
+            starter_code,
+            language,
+            expected_output,
+            estimated_minutes,
+            explanation,
+            misconception_note,
+            hint,
+            ..
+        } => {
+            let steps_text = if steps.is_empty() {
+                "None".to_string()
+            } else {
+                steps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| format!("  {}. {}", i + 1, s))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            format!(
+                "Exercise Type: Guided Hands-On Activity ({category})\n{status_line}\nTitle: {prompt}\nEstimated Minutes: {}\nInstruction: {instruction}\nSteps:\n{steps_text}\nLanguage: {}\nStarter Code: {}\nExpected Output / Criteria: {}\nHint: {}\nExplanation: {explanation}\nCommon Misconception: {misconception_note}",
+                estimated_minutes
+                    .map(|m| m.to_string())
+                    .unwrap_or_else(|| "unspecified".to_string()),
+                language.as_deref().unwrap_or("none"),
+                starter_code.as_deref().unwrap_or("None"),
+                expected_output.as_deref().unwrap_or("None"),
+                hint.as_deref().unwrap_or("None"),
+            )
+        }
     }
 }
 
@@ -322,7 +361,7 @@ pub async fn ask_tutor(
                         .or_else(|| req.step_index.and_then(|idx| content.exercises.get(idx)));
                     if let Some(ex) = matched {
                         let checked = req.step_checked.unwrap_or(false);
-                        spoiler_guard = !checked;
+                        spoiler_guard = !checked && !matches!(ex, Exercise::GuidedActivity { .. });
                         active_step_block =
                             Some(format_exercise(ex, checked, req.user_was_correct));
                     }
@@ -348,11 +387,20 @@ pub async fn ask_tutor(
         }
     }
 
+    let docs: Vec<TopicDocumentRow> =
+        sqlx::query_as("SELECT * FROM topic_documents WHERE topic_id = $1 ORDER BY created_at ASC")
+            .bind(topic_id)
+            .fetch_all(&state.pool)
+            .await?;
+    let doc_parts = stored_docs_to_gemini_parts(&docs);
+    let doc_names: Vec<String> = docs.iter().map(|d| d.filename.clone()).collect();
+
     let ctx = TutorContext {
         topic_title: &topic.title,
         topic_description: &topic.description,
         difficulty: &topic.difficulty,
         learning_goal: &topic.learning_goal,
+        document_names: &doc_names,
         units_outline,
         unit_title: unit_row.as_ref().map(|u| u.title.as_str()),
         unit_description: unit_row.as_ref().map(|u| u.description.as_str()),
@@ -378,28 +426,39 @@ pub async fn ask_tutor(
     let turns = normalize_chat_turns(&req.history, &final_user_prompt);
     let surface_id = format!("tutor-{}", Uuid::new_v4());
 
-    let (plain_summary, a2ui_messages) = match chat_json::<LlmA2uiResponse>(
+    let (plain_summary, a2ui_messages) = match chat_json_with_context_parts::<LlmA2uiResponse>(
         &state.http,
         &ai_cfg.api_key,
         &ai_cfg.text_model_id,
         &system_prompt,
         &turns,
+        &doc_parts,
     )
     .await
     {
         Ok(llm_resp) => build_validated_surface(llm_resp, surface_id),
         Err(AppError::ExternalApi(msg)) if msg.contains("invalid A2UI JSON") => {
             tracing::warn!("Falling back to plain-text A2UI surface: {msg}");
-            let fallback_sys = format!(
-                "You are Sprout AI, a concise, friendly tutor for \"{}\" ({}). Answer the learner's question clearly in 2-3 short paragraphs without JSON.",
-                topic.title, topic.difficulty
-            );
-            let plain = chat_text(
+            let fallback_sys = if doc_names.is_empty() {
+                format!(
+                    "You are Sprout AI, a concise, friendly tutor for \"{}\" ({}). Answer the learner's question clearly in 2-3 short paragraphs without JSON.",
+                    topic.title, topic.difficulty
+                )
+            } else {
+                format!(
+                    "You are Sprout AI, a concise, friendly tutor for \"{}\" ({}). Answer the learner's question strictly from the attached uploaded document(s) ({}) in 2-3 short paragraphs without JSON.",
+                    topic.title,
+                    topic.difficulty,
+                    doc_names.join(", ")
+                )
+            };
+            let plain = chat_text_with_context_parts(
                 &state.http,
                 &ai_cfg.api_key,
                 &ai_cfg.text_model_id,
                 &fallback_sys,
                 &turns,
+                &doc_parts,
                 false,
             )
             .await?;
@@ -453,6 +512,7 @@ mod tests {
             topic_description: "Ownership and borrowing",
             difficulty: "beginner",
             learning_goal: "Write safe Rust",
+            document_names: &[],
             units_outline: None,
             unit_title: Some("Unit 1"),
             unit_description: Some("Core ownership"),

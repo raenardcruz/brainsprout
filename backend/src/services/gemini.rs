@@ -92,6 +92,54 @@ pub struct ChatTurn {
     pub text: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GeminiPartInput {
+    Text(String),
+    InlineData { mime_type: String, data: String },
+}
+
+#[derive(Clone, Debug)]
+pub struct MultimodalTurn {
+    pub role: String,
+    pub parts: Vec<GeminiPartInput>,
+}
+
+impl GeminiPartInput {
+    fn to_json(&self) -> Value {
+        match self {
+            GeminiPartInput::Text(text) => json!({ "text": text }),
+            GeminiPartInput::InlineData { mime_type, data } => json!({
+                "inlineData": {
+                    "mimeType": mime_type,
+                    "data": data
+                }
+            }),
+        }
+    }
+}
+
+pub fn attach_context_parts(
+    turns: &[ChatTurn],
+    context_parts: &[GeminiPartInput],
+) -> Vec<MultimodalTurn> {
+    let mut attached = false;
+    turns
+        .iter()
+        .map(|t| {
+            let mut parts = Vec::new();
+            if !attached && !context_parts.is_empty() && t.role == "user" {
+                parts.extend(context_parts.iter().cloned());
+                attached = true;
+            }
+            parts.push(GeminiPartInput::Text(t.text.clone()));
+            MultimodalTurn {
+                role: t.role.clone(),
+                parts,
+            }
+        })
+        .collect()
+}
+
 #[derive(Clone, Copy, Debug)]
 struct TextGenerationOptions {
     json_mode: bool,
@@ -154,22 +202,26 @@ async fn call_gemini_text_raw_with_options(
     api_key: &str,
     model_id: &str,
     system_prompt: &str,
+    context_parts: &[GeminiPartInput],
     user_prompt: &str,
     opts: TextGenerationOptions,
 ) -> Result<GeminiTextOutput, AppError> {
-    let turns = [ChatTurn {
+    let mut parts = context_parts.to_vec();
+    parts.push(GeminiPartInput::Text(user_prompt.to_string()));
+    let turns = [MultimodalTurn {
         role: "user".to_string(),
-        text: user_prompt.to_string(),
+        parts,
     }];
-    chat_text_with_options(http, api_key, model_id, system_prompt, &turns, opts).await
+    chat_multimodal_with_options(http, api_key, model_id, system_prompt, &turns, opts).await
 }
 
-pub async fn chat_text(
+pub async fn chat_text_with_context_parts(
     http: &reqwest::Client,
     api_key: &str,
     model_id: &str,
     system_prompt: &str,
     turns: &[ChatTurn],
+    context_parts: &[GeminiPartInput],
     json_mode: bool,
 ) -> Result<String, AppError> {
     let opts = TextGenerationOptions {
@@ -177,17 +229,19 @@ pub async fn chat_text(
         temperature: if json_mode { 0.65 } else { 0.6 },
         desired_max_output_tokens: if json_mode { 8192 } else { 4096 },
     };
+    let mm_turns = attach_context_parts(turns, context_parts);
     let output =
-        chat_text_with_options(http, api_key, model_id, system_prompt, turns, opts).await?;
+        chat_multimodal_with_options(http, api_key, model_id, system_prompt, &mm_turns, opts)
+            .await?;
     Ok(output.text)
 }
 
-async fn chat_text_with_options(
+async fn chat_multimodal_with_options(
     http: &reqwest::Client,
     api_key: &str,
     model_id: &str,
     system_prompt: &str,
-    turns: &[ChatTurn],
+    turns: &[MultimodalTurn],
     opts: TextGenerationOptions,
 ) -> Result<GeminiTextOutput, AppError> {
     if turns.is_empty() {
@@ -212,9 +266,10 @@ async fn chat_text_with_options(
     let contents: Vec<Value> = turns
         .iter()
         .map(|t| {
+            let parts_json: Vec<Value> = t.parts.iter().map(GeminiPartInput::to_json).collect();
             json!({
                 "role": t.role,
-                "parts": [{ "text": t.text }]
+                "parts": parts_json
             })
         })
         .collect();
@@ -276,20 +331,29 @@ async fn chat_text_with_options(
     })
 }
 
-pub async fn chat_json<T: DeserializeOwned>(
+pub async fn chat_json_with_context_parts<T: DeserializeOwned>(
     http: &reqwest::Client,
     api_key: &str,
     model_id: &str,
     system_prompt: &str,
     turns: &[ChatTurn],
+    context_parts: &[GeminiPartInput],
 ) -> Result<T, AppError> {
     let initial_opts = TextGenerationOptions {
         json_mode: true,
         temperature: 0.65,
         desired_max_output_tokens: 8192,
     };
-    let output =
-        chat_text_with_options(http, api_key, model_id, system_prompt, turns, initial_opts).await?;
+    let mm_turns = attach_context_parts(turns, context_parts);
+    let output = chat_multimodal_with_options(
+        http,
+        api_key,
+        model_id,
+        system_prompt,
+        &mm_turns,
+        initial_opts,
+    )
+    .await?;
     let cleaned = strip_json_fences(&output.text);
 
     match serde_json::from_str::<T>(&cleaned) {
@@ -324,6 +388,7 @@ pub async fn chat_json<T: DeserializeOwned>(
                 api_key,
                 model_id,
                 system_prompt,
+                context_parts,
                 &repair_prompt,
                 repair_opts,
             )
@@ -342,11 +407,12 @@ pub async fn chat_json<T: DeserializeOwned>(
     }
 }
 
-pub async fn generate_json<T: DeserializeOwned>(
+pub async fn generate_json_with_documents<T: DeserializeOwned>(
     http: &reqwest::Client,
     api_key: &str,
     model_id: &str,
     system_prompt: &str,
+    document_parts: &[GeminiPartInput],
     user_prompt: &str,
 ) -> Result<T, AppError> {
     let initial_opts = TextGenerationOptions {
@@ -359,6 +425,7 @@ pub async fn generate_json<T: DeserializeOwned>(
         api_key,
         model_id,
         system_prompt,
+        document_parts,
         user_prompt,
         initial_opts,
     )
@@ -393,6 +460,7 @@ pub async fn generate_json<T: DeserializeOwned>(
                 api_key,
                 model_id,
                 system_prompt,
+                document_parts,
                 &repair_prompt,
                 repair_opts,
             )
@@ -538,6 +606,7 @@ pub async fn test_api_key(
         api_key,
         model_id,
         "Reply briefly.",
+        &[],
         "Reply with exact words: BrainSprout connected!",
         opts,
     )
@@ -657,5 +726,41 @@ mod tests {
         let (text, reason) = extract_candidate_text_and_reason(payload, true);
         assert_eq!(text, "{\"hello\":\"world\"}");
         assert_eq!(reason.as_deref(), Some("MAX_TOKENS"));
+    }
+
+    #[test]
+    fn attach_context_parts_prepends_only_to_first_user_turn_and_serializes() {
+        let turns = vec![
+            ChatTurn {
+                role: "user".to_string(),
+                text: "First question".to_string(),
+            },
+            ChatTurn {
+                role: "model".to_string(),
+                text: "First answer".to_string(),
+            },
+            ChatTurn {
+                role: "user".to_string(),
+                text: "Follow up".to_string(),
+            },
+        ];
+        let ctx = vec![
+            GeminiPartInput::Text("Source doc".to_string()),
+            GeminiPartInput::InlineData {
+                mime_type: "application/pdf".to_string(),
+                data: "JVBERi0=".to_string(),
+            },
+        ];
+
+        let mm = attach_context_parts(&turns, &ctx);
+        assert_eq!(mm.len(), 3);
+        assert_eq!(mm[0].parts.len(), 3);
+        assert_eq!(mm[1].parts.len(), 1);
+        assert_eq!(mm[2].parts.len(), 1);
+
+        assert_eq!(
+            mm[0].parts[1].to_json(),
+            json!({ "inlineData": { "mimeType": "application/pdf", "data": "JVBERi0=" } })
+        );
     }
 }

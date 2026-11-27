@@ -109,6 +109,43 @@ pub enum Exercise {
         #[serde(default)]
         hint: Option<String>,
     },
+    #[serde(
+        alias = "activity",
+        alias = "hands_on",
+        alias = "practical_activity",
+        alias = "coding_exercise"
+    )]
+    GuidedActivity {
+        #[serde(default)]
+        id: String,
+        #[serde(alias = "question", alias = "title")]
+        prompt: String,
+        #[serde(default, alias = "activity_type")]
+        category: String,
+        #[serde(default, alias = "instructions", alias = "task", alias = "description")]
+        instruction: String,
+        #[serde(default, alias = "checklist", alias = "action_steps")]
+        steps: Vec<String>,
+        #[serde(default, alias = "starter", alias = "code_snippet", alias = "snippet")]
+        starter_code: Option<String>,
+        #[serde(default, alias = "code_language")]
+        language: Option<String>,
+        #[serde(
+            default,
+            alias = "success_criteria",
+            alias = "expected_outcome",
+            alias = "goal"
+        )]
+        expected_output: Option<String>,
+        #[serde(default, alias = "duration", alias = "estimated_time")]
+        estimated_minutes: Option<u32>,
+        #[serde(default, alias = "takeaway")]
+        explanation: String,
+        #[serde(default)]
+        misconception_note: String,
+        #[serde(default)]
+        hint: Option<String>,
+    },
 }
 
 impl Exercise {
@@ -118,7 +155,8 @@ impl Exercise {
             | Exercise::FillBlank { id, .. }
             | Exercise::MatchPairs { id, .. }
             | Exercise::OrderSequence { id, .. }
-            | Exercise::TrueFalseSpot { id, .. } => id,
+            | Exercise::TrueFalseSpot { id, .. }
+            | Exercise::GuidedActivity { id, .. } => id,
         }
     }
 }
@@ -398,5 +436,83 @@ mod tests {
         assert_eq!(strip_json_fences("```JSON\n{\"ok\": true}\n```"), "{\"ok\": true}");
         assert_eq!(strip_json_fences("```json\n{\"ok\": true}"), "{\"ok\": true}");
         assert_eq!(strip_json_fences("```\n{\"ok\": true}"), "{\"ok\": true}");
+    }
+
+    #[test]
+    fn parses_guided_activity_canonical_and_aliases() {
+        let canonical = r#"{
+            "type": "guided_activity",
+            "id": "u1_l1_a1",
+            "prompt": "Build a FizzBuzz Loop",
+            "category": "programming",
+            "instruction": "Write a function that prints numbers 1 to 15.",
+            "steps": ["Loop from 1 to 15", "Check divisibility by 3 and 5"],
+            "starter_code": "fn main() {\n  // TODO\n}",
+            "language": "rust",
+            "expected_output": "1, 2, Fizz, 4, Buzz...",
+            "estimated_minutes": 10,
+            "explanation": "Modulo checks let you branch cleanly.",
+            "misconception_note": "Check 15 before 3 or 5.",
+            "hint": "Use match or if/else if."
+        }"#;
+        let parsed: Exercise = serde_json::from_str(canonical).unwrap();
+        assert_eq!(parsed.id(), "u1_l1_a1");
+        match parsed {
+            Exercise::GuidedActivity {
+                category,
+                steps,
+                language,
+                estimated_minutes,
+                ..
+            } => {
+                assert_eq!(category, "programming");
+                assert_eq!(steps.len(), 2);
+                assert_eq!(language.as_deref(), Some("rust"));
+                assert_eq!(estimated_minutes, Some(10));
+            }
+            _ => panic!("Expected GuidedActivity"),
+        }
+
+        let aliased = r#"{
+            "type": "coding_exercise",
+            "id": "u1_l2_a2",
+            "title": "Practice Squats",
+            "activity_type": "exercise",
+            "instructions": "Perform 3 sets of 10 bodyweight squats.",
+            "checklist": ["Feet shoulder-width apart", "Keep chest up"],
+            "code_snippet": "3 x 10 reps",
+            "code_language": "text",
+            "success_criteria": "Controlled depth on every rep",
+            "duration": 5,
+            "takeaway": "Builds lower-body stability."
+        }"#;
+        let parsed_alias: Exercise = serde_json::from_str(aliased).unwrap();
+        assert_eq!(parsed_alias.id(), "u1_l2_a2");
+        match parsed_alias {
+            Exercise::GuidedActivity {
+                prompt,
+                category,
+                instruction,
+                steps,
+                starter_code,
+                expected_output,
+                estimated_minutes,
+                explanation,
+                ..
+            } => {
+                assert_eq!(prompt, "Practice Squats");
+                assert_eq!(category, "exercise");
+                assert_eq!(instruction, "Perform 3 sets of 10 bodyweight squats.");
+                assert_eq!(steps.len(), 2);
+                assert_eq!(starter_code.as_deref(), Some("3 x 10 reps"));
+                assert_eq!(
+                    expected_output.as_deref(),
+                    Some("Controlled depth on every rep")
+                );
+                assert_eq!(estimated_minutes, Some(5));
+                assert_eq!(explanation, "Builds lower-body stability.");
+            }
+            _ => panic!("Expected GuidedActivity from alias"),
+        }
     }
 }

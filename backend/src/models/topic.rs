@@ -4,11 +4,44 @@ use serde_json::Value;
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
+pub struct CreateTopicDocumentInput {
+    pub filename: String,
+    #[serde(default)]
+    pub mime_type: String,
+    pub content_base64: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct CreateTopicRequest {
+    #[serde(default)]
     pub prompt: String,
     pub difficulty: Option<String>,
     pub learning_goal: Option<String>,
     pub units_count: Option<i32>,
+    #[serde(default)]
+    pub activity_mode: Option<String>,
+    #[serde(default)]
+    pub documents: Vec<CreateTopicDocumentInput>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct TopicDocumentRow {
+    pub id: Uuid,
+    pub topic_id: Uuid,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: i32,
+    pub text_content: Option<String>,
+    pub binary_base64: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct TopicDocumentMetaDto {
+    pub id: Uuid,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: i32,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
@@ -27,6 +60,7 @@ pub struct TopicRow {
     pub share_link_enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub activity_mode: String,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
@@ -74,6 +108,8 @@ pub struct TopicSummaryDto {
     pub icon_emoji: String,
     pub accent_color: String,
     pub learning_goal: String,
+    pub activity_mode: String,
+    pub document_count: i64,
     pub generation_status: String,
     pub share_code: String,
     pub share_link_enabled: bool,
@@ -137,6 +173,7 @@ pub struct TopicDetailDto {
     pub icon_emoji: String,
     pub accent_color: String,
     pub learning_goal: String,
+    pub activity_mode: String,
     pub generation_status: String,
     pub share_code: String,
     pub share_link_enabled: bool,
@@ -144,6 +181,7 @@ pub struct TopicDetailDto {
     pub enrollment_score: i32,
     pub levels_completed: i32,
     pub due_mistakes_count: i64,
+    pub documents: Vec<TopicDocumentMetaDto>,
     pub units: Vec<UnitWithLevelsDto>,
 }
 

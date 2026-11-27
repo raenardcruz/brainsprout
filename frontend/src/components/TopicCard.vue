@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Share2, Trash2, Play, Sparkles, RotateCcw, Trophy } from 'lucide-vue-next';
+import { Share2, Trash2, Play, Sparkles, RotateCcw, Trophy, FileText } from 'lucide-vue-next';
 import type { TopicSummary } from '../types';
 
 const props = defineProps<{
@@ -75,8 +75,15 @@ const pct = computed(() => {
         {{ topic.description }}
       </p>
 
-      <!-- Generation or Mistake badges -->
+      <!-- Generation, Document, or Mistake badges -->
       <div class="flex flex-wrap gap-2">
+        <span
+          v-if="topic.document_count > 0"
+          class="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800"
+        >
+          <FileText class="w-3.5 h-3.5" />
+          {{ topic.document_count }} source doc{{ topic.document_count > 1 ? 's' : '' }}
+        </span>
         <span
           v-if="topic.generation_status === 'generating'"
           class="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800"

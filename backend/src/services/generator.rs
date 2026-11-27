@@ -10,11 +10,21 @@ use crate::{
             enforce_image_budget, GeneratedLevelSpec, LevelContentJson, Stage1CourseResponse,
             Stage2UnitResponse, UnitOutline,
         },
-        topic::{CreateTopicRequest, LevelRow, TopicRow, UnitRow},
+        topic::{CreateTopicRequest, LevelRow, TopicDocumentRow, TopicRow, UnitRow},
     },
     services::{
-        gemini::{generate_image, generate_json, resolve_runtime_ai_config, RuntimeAiConfig},
-        prompts::{pedagogical_system_prompt, stage1_user_prompt, stage2_unit_prompt, Stage2PromptParams},
+        documents::{
+            prepared_docs_to_gemini_parts, stored_docs_to_gemini_parts,
+            validate_and_prepare_documents,
+        },
+        gemini::{
+            generate_image, generate_json_with_documents, resolve_runtime_ai_config,
+            RuntimeAiConfig,
+        },
+        prompts::{
+            normalize_activity_mode, pedagogical_system_prompt_for, stage1_user_prompt,
+            stage2_unit_prompt, Stage1PromptParams, Stage2PromptParams,
+        },
         storage::save_level_image,
     },
     state::AppState,
@@ -34,12 +44,29 @@ pub async fn create_topic_and_start_background(
     user_id: Uuid,
     req: CreateTopicRequest,
 ) -> Result<TopicRow, AppError> {
-    let prompt_clean = req.prompt.trim();
-    if prompt_clean.len() < 3 {
+    let prepared_docs = validate_and_prepare_documents(&req.documents)?;
+    let raw_prompt = req.prompt.trim();
+
+    if prepared_docs.is_empty() && raw_prompt.len() < 3 {
         return Err(AppError::BadRequest(
-            "Please enter what you want to learn (at least 3 characters).".to_string(),
+            "Please enter what you want to learn (at least 3 characters) or upload a source file."
+                .to_string(),
         ));
     }
+
+    let prompt_clean: String = if raw_prompt.is_empty() {
+        let names = prepared_docs
+            .iter()
+            .map(|d| d.filename.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("Study uploaded document(s): {names}")
+            .chars()
+            .take(240)
+            .collect()
+    } else {
+        raw_prompt.to_string()
+    };
 
     let difficulty = req
         .difficulty
@@ -49,22 +76,30 @@ pub async fn create_topic_and_start_background(
         .learning_goal
         .unwrap_or_else(|| "Practical mastery and long-term recall".to_string());
     let units_count = req.units_count.unwrap_or(3).clamp(2, 5);
+    let activity_mode = normalize_activity_mode(req.activity_mode.as_deref());
 
     let ai = resolve_runtime_ai_config(state).await?;
 
-    let stage1_prompt = stage1_user_prompt(
-        prompt_clean,
-        &difficulty,
-        &learning_goal,
-        units_count,
-        ai.max_images_per_unit,
-    );
+    let doc_parts = prepared_docs_to_gemini_parts(&prepared_docs);
+    let doc_names: Vec<String> = prepared_docs.iter().map(|d| d.filename.clone()).collect();
+    let sys_prompt = pedagogical_system_prompt_for(!prepared_docs.is_empty(), activity_mode);
 
-    let mut stage1: Stage1CourseResponse = generate_json(
+    let stage1_prompt = stage1_user_prompt(Stage1PromptParams {
+        topic_prompt: &prompt_clean,
+        difficulty: &difficulty,
+        learning_goal: &learning_goal,
+        units_count,
+        max_images_per_unit: ai.max_images_per_unit,
+        activity_mode,
+        document_names: &doc_names,
+    });
+
+    let mut stage1: Stage1CourseResponse = generate_json_with_documents(
         &state.http,
         &ai.api_key,
         &ai.text_model_id,
-        pedagogical_system_prompt(),
+        &sys_prompt,
+        &doc_parts,
         &stage1_prompt,
     )
     .await?;
@@ -93,26 +128,47 @@ pub async fn create_topic_and_start_background(
         r#"
         INSERT INTO topics (
             id, creator_id, title, prompt, description, difficulty,
-            icon_emoji, accent_color, learning_goal, generation_status,
+            icon_emoji, accent_color, learning_goal, activity_mode, generation_status,
             share_code, share_link_enabled
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, FALSE)
         RETURNING *
         "#,
     )
     .bind(topic_id)
     .bind(user_id)
     .bind(&stage1.title)
-    .bind(prompt_clean)
+    .bind(&prompt_clean)
     .bind(&stage1.description)
     .bind(&difficulty)
     .bind(&stage1.icon_emoji)
     .bind(&stage1.accent_color)
     .bind(&learning_goal)
+    .bind(activity_mode)
     .bind(initial_topic_status)
     .bind(&share_code)
     .fetch_one(&mut *tx)
     .await?;
+
+    for doc in &prepared_docs {
+        sqlx::query(
+            r#"
+            INSERT INTO topic_documents (
+                id, topic_id, filename, mime_type, size_bytes, text_content, binary_base64
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(topic_id)
+        .bind(&doc.filename)
+        .bind(&doc.mime_type)
+        .bind(doc.size_bytes)
+        .bind(&doc.text_content)
+        .bind(&doc.binary_base64)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     let themes = ["green", "blue", "purple", "gold", "coral"];
     let mut unit1_image_jobs: Vec<(Uuid, String)> = Vec::new();
@@ -429,6 +485,15 @@ async fn generate_single_unit(
     let objectives: Vec<String> =
         serde_json::from_value(unit.learning_objectives.clone()).unwrap_or_default();
 
+    let docs: Vec<TopicDocumentRow> =
+        sqlx::query_as("SELECT * FROM topic_documents WHERE topic_id = $1 ORDER BY created_at ASC")
+            .bind(topic.id)
+            .fetch_all(&state.pool)
+            .await?;
+    let doc_parts = stored_docs_to_gemini_parts(&docs);
+    let doc_names: Vec<String> = docs.iter().map(|d| d.filename.clone()).collect();
+    let sys_prompt = pedagogical_system_prompt_for(!docs.is_empty(), &topic.activity_mode);
+
     let prompt = stage2_unit_prompt(Stage2PromptParams {
         topic_title: &topic.title,
         topic_prompt: &topic.prompt,
@@ -440,13 +505,16 @@ async fn generate_single_unit(
         level_stubs_json: &stubs_json,
         prior_takeaways,
         max_images_per_unit: ai.max_images_per_unit,
+        activity_mode: &topic.activity_mode,
+        document_names: &doc_names,
     });
 
-    let mut resp: Stage2UnitResponse = generate_json(
+    let mut resp: Stage2UnitResponse = generate_json_with_documents(
         &state.http,
         &ai.api_key,
         &ai.text_model_id,
-        pedagogical_system_prompt(),
+        &sys_prompt,
+        &doc_parts,
         &prompt,
     )
     .await?;

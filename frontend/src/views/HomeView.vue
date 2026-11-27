@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Sparkles, RotateCcw, Users, Link2, AlertTriangle, Plus, Lock } from 'lucide-vue-next';
+import { Sparkles, RotateCcw, Users, Link2, AlertTriangle, Plus, Lock, Paperclip } from 'lucide-vue-next';
 import SproutMascot from '../components/SproutMascot.vue';
 import TopicCard from '../components/TopicCard.vue';
 import CreateTopicModal from '../components/CreateTopicModal.vue';
@@ -19,8 +19,11 @@ const auth = useAuthStore();
 const audio = useAudioStore();
 
 const heroPrompt = ref('');
+const heroFiles = ref<File[]>([]);
+const heroFileInputRef = ref<HTMLInputElement | null>(null);
 const createModalOpen = ref(false);
 const createInitialPrompt = ref('');
+const createInitialFiles = ref<File[]>([]);
 const shareTarget = ref<TopicSummary | null>(null);
 const shareCodeInput = ref('');
 
@@ -38,16 +41,29 @@ onMounted(async () => {
   await Promise.all([auth.fetchMe(), topicsStore.fetchHomeData(), settingsStore.fetchAll()]);
 });
 
-function openCreate(prefill?: string) {
+function openCreate(prefill?: string, files?: File[]) {
   if (!auth.canUseAi) return;
   audio.sfx.playClick();
   createInitialPrompt.value = prefill ?? heroPrompt.value.trim();
+  createInitialFiles.value = files ?? heroFiles.value;
   createModalOpen.value = true;
+}
+
+function onHeroFilesSelected(e: Event) {
+  const input = e.target as HTMLInputElement;
+  if (input.files?.length) {
+    const picked = Array.from(input.files);
+    heroFiles.value = picked;
+    openCreate(undefined, picked);
+  }
+  input.value = '';
 }
 
 function onTopicCreated(topicId: string) {
   createModalOpen.value = false;
   heroPrompt.value = '';
+  heroFiles.value = [];
+  createInitialFiles.value = [];
   router.push(`/topics/${topicId}`);
 }
 
@@ -119,13 +135,30 @@ function joinByCode() {
             </p>
           </div>
 
-          <form @submit.prevent="openCreate()" class="flex flex-col sm:flex-row gap-3">
+          <form @submit.prevent="openCreate()" class="flex flex-col sm:flex-row gap-2.5 sm:gap-3">
+            <input
+              ref="heroFileInputRef"
+              type="file"
+              multiple
+              accept=".pdf,.txt,.md,.markdown,.csv,.tsv,.json,.yaml,.yml,.xml,.html,.htm,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.rs,.go,.java,.kt,.swift,.c,.h,.cpp,.hpp,.cs,.rb,.php,.sh,.bash,.zsh,.sql,.toml,.ini,.cfg,.tex,.org,.rst,.log,.png,.jpg,.jpeg,.webp"
+              class="hidden"
+              @change="onHeroFilesSelected"
+            />
             <input
               v-model="heroPrompt"
               type="text"
-              placeholder="e.g., Quantum Computing Basics, Spanish Travel Essentials, SQL Joins..."
+              placeholder="e.g., Quantum Computing Basics, Python Drills, or upload notes..."
               class="flex-1 px-4 py-3.5 rounded-2xl border-2 border-[#E2E8F0] bg-white focus:border-[#10B981] outline-none font-bold text-base"
             />
+            <button
+              type="button"
+              @click="audio.sfx.playClick(); heroFileInputRef?.click()"
+              class="btn-3d btn-white px-4 py-3.5 text-sm shrink-0"
+              title="Upload documents to ground this topic"
+            >
+              <Paperclip class="w-4 h-4 text-[#10B981]" />
+              <span>{{ heroFiles.length > 0 ? `${heroFiles.length} File${heroFiles.length > 1 ? 's' : ''}` : 'Upload Files' }}</span>
+            </button>
             <button type="submit" class="btn-3d btn-green px-6 py-3.5 text-sm shrink-0">
               <Sparkles class="w-4 h-4" />
               Build Quest
@@ -336,6 +369,7 @@ function joinByCode() {
       v-if="auth.canUseAi"
       :open="createModalOpen"
       :initial-prompt="createInitialPrompt"
+      :initial-files="createInitialFiles"
       @close="createModalOpen = false"
       @created="onTopicCreated"
     />

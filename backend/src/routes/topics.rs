@@ -9,8 +9,8 @@ use crate::{
     error::AppError,
     middleware::auth::{AiApprovedUser, AuthUser},
     models::topic::{
-        CreateTopicRequest, LevelRow, LevelWithProgressDto, TopicDetailDto, TopicRow,
-        TopicSummaryDto, UnitRow, UnitWithLevelsDto,
+        CreateTopicRequest, LevelRow, LevelWithProgressDto, TopicDetailDto, TopicDocumentMetaDto,
+        TopicRow, TopicSummaryDto, UnitRow, UnitWithLevelsDto,
     },
     services::{
         gemini::resolve_runtime_ai_config,
@@ -39,6 +39,8 @@ pub async fn list_topics(
         icon_emoji: String,
         accent_color: String,
         learning_goal: String,
+        activity_mode: String,
+        document_count: i64,
         generation_status: String,
         share_code: String,
         share_link_enabled: bool,
@@ -67,6 +69,8 @@ pub async fn list_topics(
             t.icon_emoji,
             t.accent_color,
             t.learning_goal,
+            t.activity_mode,
+            (SELECT COUNT(*) FROM topic_documents d WHERE d.topic_id = t.id) AS document_count,
             t.generation_status,
             t.share_code,
             t.share_link_enabled,
@@ -104,6 +108,8 @@ pub async fn list_topics(
             icon_emoji: r.icon_emoji,
             accent_color: r.accent_color,
             learning_goal: r.learning_goal,
+            activity_mode: r.activity_mode,
+            document_count: r.document_count,
             generation_status: r.generation_status,
             share_code: r.share_code,
             share_link_enabled: r.share_link_enabled,
@@ -149,6 +155,7 @@ pub async fn get_topic(
         icon_emoji: String,
         accent_color: String,
         learning_goal: String,
+        activity_mode: String,
         generation_status: String,
         share_code: String,
         share_link_enabled: bool,
@@ -162,7 +169,7 @@ pub async fn get_topic(
         SELECT
             t.id, t.creator_id, c.username AS creator_username, e.role,
             t.title, t.prompt, t.description, t.difficulty, t.icon_emoji,
-            t.accent_color, t.learning_goal, t.generation_status, t.share_code,
+            t.accent_color, t.learning_goal, t.activity_mode, t.generation_status, t.share_code,
             t.share_link_enabled,
             e.total_xp AS enrollment_xp,
             e.total_score AS enrollment_score,
@@ -178,6 +185,13 @@ pub async fn get_topic(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| AppError::NotFound("Topic not found in your library".to_string()))?;
+
+    let documents: Vec<TopicDocumentMetaDto> = sqlx::query_as(
+        "SELECT id, filename, mime_type, size_bytes FROM topic_documents WHERE topic_id = $1 ORDER BY created_at ASC",
+    )
+    .bind(topic_id)
+    .fetch_all(&state.pool)
+    .await?;
 
     let due_mistakes: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM user_mistake_reviews WHERE user_id = $1 AND topic_id = $2 AND next_review_at <= NOW()",
@@ -300,6 +314,7 @@ pub async fn get_topic(
         icon_emoji: topic.icon_emoji,
         accent_color: topic.accent_color,
         learning_goal: topic.learning_goal,
+        activity_mode: topic.activity_mode,
         generation_status: topic.generation_status,
         share_code: topic.share_code,
         share_link_enabled: topic.share_link_enabled,
@@ -307,6 +322,7 @@ pub async fn get_topic(
         enrollment_score: topic.enrollment_score,
         levels_completed: topic.levels_completed,
         due_mistakes_count: due_mistakes.0,
+        documents,
         units: unit_dtos,
     }))
 }

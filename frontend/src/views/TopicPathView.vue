@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem } from 'lucide-vue-next';
+import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem, FileText } from 'lucide-vue-next';
 import WindingPath from '../components/WindingPath.vue';
 import ShareTopicModal from '../components/ShareTopicModal.vue';
 import JsonInspectorModal from '../components/JsonInspectorModal.vue';
@@ -63,6 +63,12 @@ onUnmounted(() => {
 function playLevel(level: LevelDto) {
   audio.sfx.playClick();
   router.push(`/topics/${topicId.value}/play/${level.id}`);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 async function retryUnit(unitId: string) {
@@ -174,6 +180,31 @@ async function retryUnit(unitId: string) {
                   {{ topicsStore.currentTopic.enrollment_score }}
                 </div>
               </div>
+            </div>
+
+            <div
+              v-if="topicsStore.currentTopic.documents?.length"
+              class="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-2"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[#059669]">
+                  <FileText class="w-3.5 h-3.5" />
+                  Source Documents
+                </div>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-[#065F46] text-[10px] font-extrabold uppercase">
+                  Document-grounded
+                </span>
+              </div>
+              <ul class="space-y-1">
+                <li
+                  v-for="doc in topicsStore.currentTopic.documents"
+                  :key="doc.id"
+                  class="flex items-center justify-between gap-2 text-xs font-bold text-slate-700"
+                >
+                  <span class="truncate">{{ doc.filename }}</span>
+                  <span class="text-[11px] text-slate-500 shrink-0">{{ formatBytes(doc.size_bytes) }}</span>
+                </li>
+              </ul>
             </div>
 
             <RouterLink
