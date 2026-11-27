@@ -1,0 +1,534 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import confetti from 'canvas-confetti';
+import { Heart, Flame, X, Star, RotateCcw, Sparkles } from 'lucide-vue-next';
+
+import ConceptCardView from '../components/exercises/ConceptCard.vue';
+import MultipleChoiceEx from '../components/exercises/MultipleChoiceEx.vue';
+import FillBlankEx from '../components/exercises/FillBlankEx.vue';
+import MatchPairsEx from '../components/exercises/MatchPairsEx.vue';
+import OrderSequenceEx from '../components/exercises/OrderSequenceEx.vue';
+import TrueFalseSpotEx from '../components/exercises/TrueFalseSpotEx.vue';
+import FeedbackBanner from '../components/exercises/FeedbackBanner.vue';
+import SproutMascot from '../components/SproutMascot.vue';
+import AiTutorBubble from '../components/AiTutorBubble.vue';
+
+import { apiRequest } from '../api/client';
+import { useTopicsStore } from '../stores/topics';
+import { useAuthStore } from '../stores/auth';
+import { useAudioStore } from '../stores/audio';
+import type { ConceptCard, Exercise, LevelDto, SubmitLevelResult, TutorStepContext } from '../types';
+
+type QueueStep =
+  | { kind: 'concept'; card: ConceptCard }
+  | { kind: 'exercise'; exercise: Exercise; isRetry?: boolean };
+
+const route = useRoute();
+const router = useRouter();
+const topicsStore = useTopicsStore();
+const auth = useAuthStore();
+const audio = useAudioStore();
+
+const topicId = computed(() => route.params.id as string);
+const levelId = computed(() => route.params.levelId as string);
+
+const level = ref<LevelDto | null>(null);
+const topicTitle = ref('');
+const unitTitle = ref('');
+const queue = ref<QueueStep[]>([]);
+const stepIndex = ref(0);
+
+const hearts = ref(5);
+const combo = ref(0);
+const maxCombo = ref(0);
+const score = ref(0);
+const firstTryTotal = ref(0);
+const firstTryCorrect = ref(0);
+const missedIds = ref<Set<string>>(new Set());
+
+// Per-exercise active input state
+const mcChoice = ref<number | null>(null);
+const fillAnswers = ref<(string | null)[]>([]);
+const orderedItems = ref<string[]>([]);
+const tfChoice = ref<boolean | null>(null);
+
+const checked = ref(false);
+const lastCorrect = ref(false);
+const lastExplanation = ref('');
+const lastMisconception = ref('');
+const generatingImg = ref(false);
+
+const outOfHearts = ref(false);
+const finished = ref(false);
+const submitResult = ref<SubmitLevelResult | null>(null);
+
+const currentStep = computed(() => queue.value[stepIndex.value] || null);
+const progressPct = computed(() => {
+  if (!queue.value.length) return 0;
+  return Math.round(((stepIndex.value + (checked.value ? 1 : 0)) / queue.value.length) * 100);
+});
+
+const canCheck = computed(() => {
+  const s = currentStep.value;
+  if (!s || s.kind === 'concept') return true;
+  const ex = s.exercise;
+  if (ex.type === 'multiple_choice') return mcChoice.value !== null;
+  if (ex.type === 'fill_blank') return fillAnswers.value.length > 0 && fillAnswers.value.every((a) => Boolean(a));
+  if (ex.type === 'order_sequence') return orderedItems.value.length > 0;
+  if (ex.type === 'true_false_spot') return tfChoice.value !== null;
+  return false; // match_pairs auto-completes via event
+});
+
+function initLevelSession(lvl: LevelDto) {
+  level.value = lvl;
+  const cards = lvl.content_json?.concept_cards || [];
+  const exercises = lvl.content_json?.exercises || [];
+
+  const steps: QueueStep[] = [];
+  if (cards.length > 0 && exercises.length > 0) {
+    // Interleave concepts gently before their practice waves
+    const mid = Math.ceil(exercises.length / 2);
+    steps.push({ kind: 'concept', card: cards[0] });
+    for (let i = 0; i < mid; i++) {
+      steps.push({ kind: 'exercise', exercise: exercises[i] });
+    }
+    for (let c = 1; c < cards.length; c++) {
+      steps.push({ kind: 'concept', card: cards[c] });
+    }
+    for (let i = mid; i < exercises.length; i++) {
+      steps.push({ kind: 'exercise', exercise: exercises[i] });
+    }
+  } else {
+    cards.forEach((c) => steps.push({ kind: 'concept', card: c }));
+    exercises.forEach((e) => steps.push({ kind: 'exercise', exercise: e }));
+  }
+
+  queue.value = steps;
+  stepIndex.value = 0;
+  hearts.value = Math.max(1, auth.user?.hearts ?? 5);
+  combo.value = 0;
+  maxCombo.value = 0;
+  score.value = 0;
+  firstTryTotal.value = exercises.length;
+  firstTryCorrect.value = 0;
+  missedIds.value = new Set();
+  outOfHearts.value = false;
+  finished.value = false;
+  submitResult.value = null;
+  resetInputState();
+}
+
+function resetInputState() {
+  mcChoice.value = null;
+  fillAnswers.value = [];
+  orderedItems.value = [];
+  tfChoice.value = null;
+  checked.value = false;
+  lastCorrect.value = false;
+  lastExplanation.value = '';
+  lastMisconception.value = '';
+}
+
+onMounted(async () => {
+  const detail = await topicsStore.fetchTopic(topicId.value);
+  topicTitle.value = detail.title;
+  for (const u of detail.units) {
+    const found = u.levels.find((l) => l.id === levelId.value);
+    if (found) {
+      unitTitle.value = u.title;
+      initLevelSession(found);
+      break;
+    }
+  }
+});
+
+const tutorStepContext = computed<TutorStepContext | null>(() => {
+  if (!level.value) return null;
+  if (finished.value) {
+    return {
+      kind: 'topic',
+      label: `${level.value.title} · Completed`,
+    };
+  }
+  if (outOfHearts.value) {
+    return {
+      kind: 'topic',
+      label: `${level.value.title} · Review`,
+    };
+  }
+  const s = currentStep.value;
+  if (!s) return null;
+
+  if (s.kind === 'concept') {
+    const cards = level.value.content_json?.concept_cards || [];
+    const idx = cards.findIndex((c) => c === s.card || (c.id && c.id === s.card.id));
+    return {
+      kind: 'concept',
+      id: s.card.id || undefined,
+      index: idx >= 0 ? idx : 0,
+      label: `Concept: ${s.card.title}`,
+    };
+  }
+
+  const exercises = level.value.content_json?.exercises || [];
+  const idx = exercises.findIndex((e) => e === s.exercise || (e.id && e.id === s.exercise.id));
+  const displayIdx = idx >= 0 ? idx : 0;
+  return {
+    kind: 'exercise',
+    id: s.exercise.id || undefined,
+    index: displayIdx,
+    label: `Exercise ${displayIdx + 1}`,
+    checked: checked.value,
+    wasCorrect: checked.value ? lastCorrect.value : undefined,
+  };
+});
+
+const tutorBottomOffsetClass = computed(() => {
+  if (checked.value && !finished.value && !outOfHearts.value) {
+    return 'bottom-52 sm:bottom-36';
+  }
+  if (!finished.value && !outOfHearts.value && currentStep.value && !checked.value) {
+    return 'bottom-24';
+  }
+  return 'bottom-5 sm:bottom-6';
+});
+
+function evaluateExercise(ex: Exercise): boolean {
+  if (ex.type === 'multiple_choice') {
+    return mcChoice.value === ex.correct_index;
+  }
+  if (ex.type === 'fill_blank') {
+    return ex.correct_answers.every(
+      (ans, idx) =>
+        (fillAnswers.value[idx] || '').trim().toLowerCase() === ans.trim().toLowerCase(),
+    );
+  }
+  if (ex.type === 'order_sequence') {
+    return ex.items.every((item, idx) => orderedItems.value[idx] === item);
+  }
+  if (ex.type === 'true_false_spot') {
+    return tfChoice.value === ex.is_true;
+  }
+  return true;
+}
+
+function handleAnswerOutcome(ex: Exercise, isCorrect: boolean, isRetry = false) {
+  checked.value = true;
+  lastCorrect.value = isCorrect;
+  lastExplanation.value = ex.explanation;
+  lastMisconception.value = ex.misconception_note || '';
+
+  if (isCorrect) {
+    combo.value += 1;
+    maxCombo.value = Math.max(maxCombo.value, combo.value);
+    score.value += 100 + combo.value * 15;
+    if (!isRetry) firstTryCorrect.value += 1;
+    audio.sfx.playCorrect(combo.value);
+  } else {
+    combo.value = 0;
+    hearts.value = Math.max(0, hearts.value - 1);
+    missedIds.value.add(ex.id);
+    audio.sfx.playHeartLost();
+    // Re-queue missed exercise at the end for retention mastery!
+    queue.value.push({ kind: 'exercise', exercise: ex, isRetry: true });
+  }
+}
+
+function checkCurrent() {
+  const s = currentStep.value;
+  if (!s) return;
+  if (s.kind === 'concept') {
+    audio.sfx.playClick();
+    advanceStep();
+    return;
+  }
+  const ok = evaluateExercise(s.exercise);
+  handleAnswerOutcome(s.exercise, ok, s.isRetry);
+}
+
+function onMatchPairsDone(hadMistake: boolean) {
+  const s = currentStep.value;
+  if (!s || s.kind !== 'exercise') return;
+  // Reward completion; if user mis-matched during pairing, record subtle miss note
+  handleAnswerOutcome(s.exercise, !hadMistake, s.isRetry);
+}
+
+async function advanceStep() {
+  if (hearts.value <= 0) {
+    outOfHearts.value = true;
+    return;
+  }
+
+  if (stepIndex.value + 1 < queue.value.length) {
+    stepIndex.value += 1;
+    resetInputState();
+    return;
+  }
+
+  // Level finished!
+  finished.value = true;
+  audio.sfx.playLevelComplete();
+  confetti({ particleCount: 95, spread: 75, origin: { y: 0.65 } });
+
+  const accuracy =
+    firstTryTotal.value > 0
+      ? Math.min(1, Math.max(0.1, firstTryCorrect.value / firstTryTotal.value))
+      : 1;
+
+  submitResult.value = await apiRequest<SubmitLevelResult>(
+    `/topics/${topicId.value}/levels/${levelId.value}/submit`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        score: score.value,
+        accuracy,
+        max_combo: maxCombo.value,
+        hearts_remaining: Math.max(1, hearts.value),
+        missed_exercise_ids: Array.from(missedIds.value),
+      }),
+    },
+  );
+
+  if (auth.user && submitResult.value) {
+    auth.user.total_xp = submitResult.value.user_total_xp;
+    auth.user.current_streak = submitResult.value.current_streak;
+    auth.user.longest_streak = submitResult.value.longest_streak;
+    auth.user.hearts = submitResult.value.hearts;
+  }
+}
+
+async function retryLevel() {
+  audio.sfx.playClick();
+  await auth.refillHearts();
+  if (level.value) initLevelSession(level.value);
+}
+
+async function triggerImageRetry() {
+  if (!level.value) return;
+  generatingImg.value = true;
+  try {
+    await topicsStore.generateLevelImage(topicId.value, level.value.id);
+    const updated = topicsStore.currentTopic?.units
+      .flatMap((u) => u.levels)
+      .find((l) => l.id === level.value?.id);
+    if (updated) level.value = updated;
+  } finally {
+    generatingImg.value = false;
+  }
+}
+</script>
+
+<template>
+  <div class="min-h-screen flex flex-col bg-[#F7F9F4]">
+    <!-- Top Gameplay HUD -->
+    <header class="bg-white border-b-2 border-[#E5E5E5] px-4 py-3 sticky top-0 z-30">
+      <div class="max-w-3xl mx-auto flex items-center gap-4">
+        <button
+          @click="audio.sfx.playClick(); router.push(`/topics/${topicId}`)"
+          class="p-2 rounded-xl hover:bg-gray-100 text-gray-400 hover:text-gray-700 cursor-pointer"
+          title="Exit level"
+        >
+          <X class="w-6 h-6" />
+        </button>
+
+        <div class="flex-1 h-4 rounded-full bg-gray-200 overflow-hidden">
+          <div
+            class="h-full rounded-full bg-[#58CC02] transition-all duration-300"
+            :style="{ width: progressPct + '%' }"
+          />
+        </div>
+
+        <div
+          v-if="combo >= 2"
+          class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-700 font-extrabold text-xs flex items-center gap-1 animate-bounce"
+        >
+          <Flame class="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+          {{ combo }}x
+        </div>
+
+        <div class="flex items-center gap-1.5 font-extrabold text-rose-500">
+          <Heart class="w-5 h-5 fill-rose-500" />
+          <span>{{ hearts }}</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Stage -->
+    <main class="flex-1 max-w-3xl w-full mx-auto px-4 py-5 sm:py-8 pb-56 sm:pb-44">
+      <!-- Out of Hearts Modal -->
+      <div v-if="outOfHearts" class="card-chunky p-5 sm:p-8 text-center space-y-5 mt-4 sm:mt-8">
+        <div class="flex justify-center">
+          <SproutMascot mood="encouraging" :size="96" />
+        </div>
+        <h2 class="font-display text-3xl font-bold text-rose-600">Out of Hearts!</h2>
+        <p class="text-gray-600 font-semibold max-w-md mx-auto">
+          Mistakes are how memory grows stronger. Practice missed items to earn hearts back or refill and try again!
+        </p>
+        <div class="flex flex-col sm:flex-row justify-center gap-3 pt-2">
+          <RouterLink :to="`/topics/${topicId}/review`" class="btn-3d btn-blue px-6 py-3 text-sm">
+            <RotateCcw class="w-4 h-4" />
+            Practice Mistakes
+          </RouterLink>
+          <button @click="retryLevel" class="btn-3d btn-green px-6 py-3 text-sm">
+            Refill & Retry Level
+          </button>
+        </div>
+      </div>
+
+      <!-- Celebration Screen -->
+      <div v-else-if="finished" class="card-chunky p-5 sm:p-8 text-center space-y-6 mt-4 sm:mt-6">
+        <div class="flex justify-center">
+          <SproutMascot mood="celebrating" :size="118" />
+        </div>
+        <div class="space-y-1">
+          <h2 class="font-display text-2xl sm:text-3xl font-bold text-[#46A302]">Level Complete!</h2>
+          <p class="text-gray-500 font-bold">{{ level?.title }}</p>
+        </div>
+
+        <div v-if="submitResult" class="flex justify-center gap-2">
+          <Star
+            v-for="s in 3"
+            :key="s"
+            class="w-10 h-10"
+            :class="s <= submitResult.stars ? 'fill-[#FFC800] text-[#D9A700]' : 'text-gray-200'"
+          />
+        </div>
+
+        <div v-if="submitResult" class="grid grid-cols-3 gap-2 sm:gap-3 max-w-md mx-auto">
+          <div class="p-3 sm:p-4 rounded-2xl bg-sky-50 border-2 border-sky-200">
+            <div class="text-[11px] sm:text-xs font-extrabold uppercase text-sky-600">XP Earned</div>
+            <div class="font-display text-xl sm:text-2xl font-bold text-sky-900">+{{ submitResult.xp_earned }}</div>
+          </div>
+          <div class="p-3 sm:p-4 rounded-2xl bg-amber-50 border-2 border-amber-200">
+            <div class="text-[11px] sm:text-xs font-extrabold uppercase text-amber-600">Score</div>
+            <div class="font-display text-xl sm:text-2xl font-bold text-amber-900">{{ submitResult.score_earned }}</div>
+          </div>
+          <div class="p-3 sm:p-4 rounded-2xl bg-orange-50 border-2 border-orange-200">
+            <div class="text-[11px] sm:text-xs font-extrabold uppercase text-orange-600">Streak</div>
+            <div class="font-display text-xl sm:text-2xl font-bold text-orange-900">{{ submitResult.current_streak }}d</div>
+          </div>
+        </div>
+
+        <p v-if="submitResult && submitResult.queued_mistakes > 0" class="text-xs font-bold text-gray-500">
+          {{ submitResult.queued_mistakes }} tricky question(s) added to your Spaced Review deck for lasting retention.
+        </p>
+
+        <div class="flex justify-center gap-3 pt-2">
+          <button
+            @click="audio.sfx.playClick(); router.push(`/topics/${topicId}`)"
+            class="btn-3d btn-green px-8 py-3.5 text-sm"
+          >
+            Back to Path
+          </button>
+        </div>
+      </div>
+
+      <!-- Active Step -->
+      <div v-else-if="currentStep" class="space-y-6">
+        <div
+          v-if="currentStep.kind === 'exercise' && currentStep.isRetry"
+          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold"
+        >
+          <Sparkles class="w-3.5 h-3.5" />
+          Let's master this one!
+        </div>
+
+        <ConceptCardView
+          v-if="currentStep.kind === 'concept'"
+          :card="currentStep.card"
+          :image-url="level?.image_url"
+          :image-status="level?.image_status"
+          :show-image-block="Boolean(level?.needs_image && stepIndex === 0)"
+          :generating-image="generatingImg"
+          :can-generate-image="auth.canUseAi"
+          @generate-image="triggerImageRetry"
+        />
+
+        <template v-else>
+          <MultipleChoiceEx
+            v-if="currentStep.exercise.type === 'multiple_choice'"
+            :exercise="currentStep.exercise"
+            :selected-index="mcChoice"
+            :checked="checked"
+            @select="(i) => (mcChoice = i)"
+          />
+
+          <FillBlankEx
+            v-else-if="currentStep.exercise.type === 'fill_blank'"
+            :exercise="currentStep.exercise"
+            :checked="checked"
+            @update="(a) => (fillAnswers = a)"
+          />
+
+          <MatchPairsEx
+            v-else-if="currentStep.exercise.type === 'match_pairs'"
+            :exercise="currentStep.exercise"
+            :checked="checked"
+            @completed="onMatchPairsDone"
+          />
+
+          <OrderSequenceEx
+            v-else-if="currentStep.exercise.type === 'order_sequence'"
+            :exercise="currentStep.exercise"
+            :checked="checked"
+            @update="(items) => (orderedItems = items)"
+          />
+
+          <TrueFalseSpotEx
+            v-else-if="currentStep.exercise.type === 'true_false_spot'"
+            :exercise="currentStep.exercise"
+            :selected="tfChoice"
+            :checked="checked"
+            @select="(v) => (tfChoice = v)"
+          />
+        </template>
+      </div>
+    </main>
+
+    <!-- Bottom Action Bar (before check) -->
+    <footer
+      v-if="!finished && !outOfHearts && currentStep && !checked"
+      class="fixed bottom-0 inset-x-0 bg-white border-t-2 border-[#E5E5E5] p-4 z-30"
+    >
+      <div class="max-w-3xl mx-auto flex justify-end">
+        <button
+          v-if="currentStep.kind === 'concept'"
+          @click="checkCurrent"
+          class="btn-3d btn-green px-8 py-3 text-sm w-full sm:w-auto"
+        >
+          Got It, Next
+        </button>
+        <button
+          v-else-if="currentStep.exercise.type !== 'match_pairs'"
+          :disabled="!canCheck"
+          @click="checkCurrent"
+          class="btn-3d btn-green px-8 py-3 text-sm w-full sm:w-auto"
+        >
+          Check Answer
+        </button>
+      </div>
+    </footer>
+
+    <!-- Instant Answer Explanation Banner -->
+    <FeedbackBanner
+      :visible="checked && !finished && !outOfHearts"
+      :is-correct="lastCorrect"
+      :explanation="lastExplanation"
+      :misconception-note="lastMisconception"
+      @continue="advanceStep"
+    />
+
+    <!-- Floating Sprout AI Tutor Bubble -->
+    <AiTutorBubble
+      v-if="auth.canUseAi && level"
+      :topic-id="topicId"
+      :topic-title="topicTitle"
+      :unit-title="unitTitle"
+      :level-id="level.id"
+      :level-title="level.title"
+      :step-context="tutorStepContext"
+      :bottom-offset-class="tutorBottomOffsetClass"
+    />
+  </div>
+</template>

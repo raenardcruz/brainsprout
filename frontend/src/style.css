@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #F7F9F4;
+    color: #3C3C3C;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Fredoka', 'Nunito', sans-serif;
+  }
+}
+
+/* Tactile Duolingo-style 3D Buttons */
+.btn-3d {
+  @apply inline-flex items-center justify-center gap-2 font-extrabold uppercase tracking-wide rounded-2xl transition-all duration-100 select-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
+  border-bottom-width: 4px;
+}
+
+.btn-3d:not(:disabled):active {
+  transform: translateY(3px);
+  border-bottom-width: 1px;
+  margin-bottom: 3px;
+}
+
+.btn-green {
+  background-color: #58CC02;
+  border-color: #46A302;
+  color: #FFFFFF;
+}
+.btn-green:not(:disabled):hover {
+  background-color: #61DC06;
+}
+
+.btn-blue {
+  background-color: #1CB0F6;
+  border-color: #1899D6;
+  color: #FFFFFF;
+}
+.btn-blue:not(:disabled):hover {
+  background-color: #32BCFA;
+}
+
+.btn-gold {
+  background-color: #FFC800;
+  border-color: #D9A700;
+  color: #4A3800;
+}
+.btn-gold:not(:disabled):hover {
+  background-color: #FFD229;
+}
+
+.btn-red {
+  background-color: #FF4B4B;
+  border-color: #D93030;
+  color: #FFFFFF;
+}
+.btn-red:not(:disabled):hover {
+  background-color: #FF6161;
+}
+
+.btn-purple {
+  background-color: #CE82FF;
+  border-color: #A652DE;
+  color: #FFFFFF;
+}
+.btn-purple:not(:disabled):hover {
+  background-color: #D798FF;
+}
+
+.btn-white {
+  background-color: #FFFFFF;
+  border: 2px solid #E5E5E5;
+  border-bottom-width: 4px;
+  color: #4B4B4B;
+}
+.btn-white:not(:disabled):hover {
+  background-color: #F7F7F7;
+}
+
+/* Card surface */
+.card-chunky {
+  @apply bg-white rounded-3xl border-2 border-[#E5E5E5];
+  box-shadow: 0 4px 0 #E5E5E5;
+}
+
+/* Animations */
+@keyframes sprout-bounce {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-6px) scale(1.03); }
+}
+
+@keyframes sprout-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(5px); }
+}
+
+@keyframes node-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(88, 204, 2, 0.45); }
+  70% { box-shadow: 0 0 0 14px rgba(88, 204, 2, 0); }
+}
+
+.animate-sprout-bounce {
+  animation: sprout-bounce 2.2s ease-in-out infinite;
+}
+
+.animate-shake {
+  animation: sprout-shake 0.42s ease-in-out;
+}
+
+.animate-node-pulse {
+  animation: node-pulse 2s infinite;
+}

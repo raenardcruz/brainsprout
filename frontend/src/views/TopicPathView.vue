@@ -1,0 +1,217 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem } from 'lucide-vue-next';
+import WindingPath from '../components/WindingPath.vue';
+import ShareTopicModal from '../components/ShareTopicModal.vue';
+import JsonInspectorModal from '../components/JsonInspectorModal.vue';
+import SproutMascot from '../components/SproutMascot.vue';
+import AiTutorBubble from '../components/AiTutorBubble.vue';
+import TopicAnimatedBackground from '../components/TopicAnimatedBackground.vue';
+import { useTopicsStore } from '../stores/topics';
+import { useAudioStore } from '../stores/audio';
+import { useAuthStore } from '../stores/auth';
+import type { LevelDto } from '../types';
+
+const route = useRoute();
+const router = useRouter();
+const topicsStore = useTopicsStore();
+const audio = useAudioStore();
+const auth = useAuthStore();
+
+const topicId = computed(() => route.params.id as string);
+const shareOpen = ref(false);
+const jsonOpen = ref(false);
+let pollTimer: number | null = null;
+
+const hasPendingGeneration = computed(() => {
+  const t = topicsStore.currentTopic;
+  if (!t) return false;
+  return t.units.some(
+    (u) =>
+      u.generation_status === 'pending' ||
+      u.generation_status === 'generating' ||
+      u.levels.some((l) => l.image_status === 'pending'),
+  );
+});
+
+async function loadAndSchedulePoll() {
+  const prevReadyCount =
+    topicsStore.currentTopic?.units.filter((u) => u.generation_status === 'ready').length ?? 0;
+
+  await topicsStore.fetchTopic(topicId.value);
+
+  const nextReadyCount =
+    topicsStore.currentTopic?.units.filter((u) => u.generation_status === 'ready').length ?? 0;
+  if (prevReadyCount > 0 && nextReadyCount > prevReadyCount) {
+    audio.sfx.playUnitReady();
+  }
+
+  if (hasPendingGeneration.value) {
+    pollTimer = window.setTimeout(loadAndSchedulePoll, 3500);
+  }
+}
+
+onMounted(() => {
+  loadAndSchedulePoll();
+});
+
+onUnmounted(() => {
+  if (pollTimer) clearTimeout(pollTimer);
+});
+
+function playLevel(level: LevelDto) {
+  audio.sfx.playClick();
+  router.push(`/topics/${topicId.value}/play/${level.id}`);
+}
+
+async function retryUnit(unitId: string) {
+  audio.sfx.playClick();
+  await topicsStore.retryUnit(topicId.value, unitId);
+  if (!pollTimer) {
+    pollTimer = window.setTimeout(loadAndSchedulePoll, 2500);
+  }
+}
+</script>
+
+<template>
+  <div class="relative min-h-[calc(100vh-4rem)]">
+    <TopicAnimatedBackground
+      :accent-color="topicsStore.currentTopic?.accent_color"
+      :icon-emoji="topicsStore.currentTopic?.icon_emoji"
+    />
+
+    <div class="relative z-10 max-w-5xl mx-auto px-4 py-5 sm:py-6 pb-24 sm:pb-10">
+      <div v-if="!topicsStore.currentTopic" class="py-16 text-center space-y-3">
+        <div class="flex justify-center">
+          <SproutMascot mood="thinking" :size="88" />
+        </div>
+        <p class="font-bold text-gray-500">Loading your quest...</p>
+      </div>
+
+      <div v-else class="space-y-5 sm:space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <RouterLink
+            to="/"
+            @click="audio.sfx.playClick()"
+            class="inline-flex items-center gap-2 text-sm font-extrabold text-gray-500 hover:text-[#3C3C3C]"
+          >
+            <ArrowLeft class="w-4 h-4" />
+            All Topics
+          </RouterLink>
+
+          <div class="flex items-center gap-2">
+            <button
+              @click="jsonOpen = true; audio.sfx.playClick()"
+              class="btn-3d btn-white px-3 sm:px-3.5 py-2 text-xs"
+            >
+              <Code2 class="w-4 h-4" />
+              Course JSON
+            </button>
+            <button
+              v-if="topicsStore.currentTopic.role === 'owner'"
+              @click="shareOpen = true; audio.sfx.playClick()"
+              class="btn-3d btn-blue px-3 sm:px-3.5 py-2 text-xs"
+            >
+              <Share2 class="w-4 h-4" />
+              Share
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
+          <!-- Main Winding Path -->
+          <div class="lg:col-span-8">
+            <WindingPath
+              :units="topicsStore.currentTopic.units"
+              :can-retry="auth.canUseAi"
+              @play="playLevel"
+              @retry-unit="retryUnit"
+            />
+          </div>
+
+          <!-- Right Stats Sidebar (shown above path on mobile) -->
+          <aside class="lg:col-span-4 order-first lg:order-last space-y-5">
+            <div class="card-chunky p-4 sm:p-5 space-y-4 lg:sticky lg:top-24">
+            <div class="flex items-center gap-3">
+              <div
+                class="w-14 h-14 rounded-2xl flex items-center justify-center text-3xl shrink-0"
+                :style="{ backgroundColor: topicsStore.currentTopic.accent_color + '22' }"
+              >
+                {{ topicsStore.currentTopic.icon_emoji }}
+              </div>
+              <div>
+                <h1 class="font-display text-xl font-bold leading-tight">
+                  {{ topicsStore.currentTopic.title }}
+                </h1>
+                <span class="text-xs font-extrabold uppercase text-gray-400">
+                  {{ topicsStore.currentTopic.difficulty }}
+                </span>
+              </div>
+            </div>
+
+            <p class="text-sm font-semibold text-gray-600">
+              {{ topicsStore.currentTopic.description }}
+            </p>
+
+            <div class="grid grid-cols-2 gap-3 pt-1">
+              <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200">
+                <div class="flex items-center gap-1.5 text-sky-600 font-extrabold text-xs">
+                  <Gem class="w-4 h-4" />
+                  Topic XP
+                </div>
+                <div class="font-display text-2xl font-bold text-sky-900 mt-0.5">
+                  {{ topicsStore.currentTopic.enrollment_xp }}
+                </div>
+              </div>
+
+              <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+                <div class="flex items-center gap-1.5 text-amber-600 font-extrabold text-xs">
+                  <Trophy class="w-4 h-4" />
+                  Total Score
+                </div>
+                <div class="font-display text-2xl font-bold text-amber-900 mt-0.5">
+                  {{ topicsStore.currentTopic.enrollment_score }}
+                </div>
+              </div>
+            </div>
+
+            <RouterLink
+              v-if="topicsStore.currentTopic.due_mistakes_count > 0"
+              :to="`/topics/${topicId}/review`"
+              @click="audio.sfx.playClick()"
+              class="btn-3d btn-red w-full py-3 text-xs"
+            >
+              <RotateCcw class="w-4 h-4" />
+              Review {{ topicsStore.currentTopic.due_mistakes_count }} Due Mistake{{
+                topicsStore.currentTopic.due_mistakes_count > 1 ? 's' : ''
+              }}
+            </RouterLink>
+          </div>
+        </aside>
+        </div>
+      </div>
+    </div>
+
+    <ShareTopicModal
+      :open="shareOpen"
+      :topic-id="topicId"
+      :topic-title="topicsStore.currentTopic?.title || ''"
+      @close="shareOpen = false"
+    />
+
+    <JsonInspectorModal
+      :open="jsonOpen"
+      :title="topicsStore.currentTopic?.title || 'course'"
+      :data="topicsStore.currentTopic"
+      @close="jsonOpen = false"
+    />
+
+    <AiTutorBubble
+      v-if="auth.canUseAi && topicsStore.currentTopic"
+      :topic-id="topicId"
+      :topic-title="topicsStore.currentTopic.title"
+      :step-context="{ kind: 'topic', label: 'Course Overview' }"
+    />
+  </div>
+</template>

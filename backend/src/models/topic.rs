@@ -1,0 +1,197 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTopicRequest {
+    pub prompt: String,
+    pub difficulty: Option<String>,
+    pub learning_goal: Option<String>,
+    pub units_count: Option<i32>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct TopicRow {
+    pub id: Uuid,
+    pub creator_id: Uuid,
+    pub title: String,
+    pub prompt: String,
+    pub description: String,
+    pub difficulty: String,
+    pub icon_emoji: String,
+    pub accent_color: String,
+    pub learning_goal: String,
+    pub generation_status: String,
+    pub share_code: String,
+    pub share_link_enabled: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct UnitRow {
+    pub id: Uuid,
+    pub topic_id: Uuid,
+    pub order_index: i32,
+    pub title: String,
+    pub description: String,
+    pub color_theme: String,
+    pub learning_objectives: Value,
+    pub generation_status: String,
+    pub generation_error: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct LevelRow {
+    pub id: Uuid,
+    pub unit_id: Uuid,
+    pub topic_id: Uuid,
+    pub order_index: i32,
+    pub title: String,
+    pub subtitle: String,
+    pub level_type: String,
+    pub xp_reward: i32,
+    pub needs_image: bool,
+    pub image_prompt: Option<String>,
+    pub image_url: Option<String>,
+    pub image_status: String,
+    pub content_json: Option<Value>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TopicSummaryDto {
+    pub id: Uuid,
+    pub creator_id: Uuid,
+    pub creator_username: String,
+    pub role: String,
+    pub title: String,
+    pub prompt: String,
+    pub description: String,
+    pub difficulty: String,
+    pub icon_emoji: String,
+    pub accent_color: String,
+    pub learning_goal: String,
+    pub generation_status: String,
+    pub share_code: String,
+    pub share_link_enabled: bool,
+    pub total_units: i64,
+    pub ready_units: i64,
+    pub total_levels: i64,
+    pub levels_completed: i32,
+    pub total_xp: i32,
+    pub total_score: i32,
+    pub due_mistakes_count: i64,
+    pub last_played_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LevelWithProgressDto {
+    pub id: Uuid,
+    pub unit_id: Uuid,
+    pub order_index: i32,
+    pub title: String,
+    pub subtitle: String,
+    pub level_type: String,
+    pub xp_reward: i32,
+    pub needs_image: bool,
+    pub image_prompt: Option<String>,
+    pub image_url: Option<String>,
+    pub image_status: String,
+    pub content_json: Option<Value>,
+    pub unlocked: bool,
+    pub completed: bool,
+    pub best_score: i32,
+    pub best_accuracy: f32,
+    pub stars: i32,
+    pub xp_earned: i32,
+    pub attempts: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UnitWithLevelsDto {
+    pub id: Uuid,
+    pub order_index: i32,
+    pub title: String,
+    pub description: String,
+    pub color_theme: String,
+    pub learning_objectives: Value,
+    pub generation_status: String,
+    pub generation_error: Option<String>,
+    pub levels: Vec<LevelWithProgressDto>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TopicDetailDto {
+    pub id: Uuid,
+    pub creator_id: Uuid,
+    pub creator_username: String,
+    pub role: String,
+    pub title: String,
+    pub prompt: String,
+    pub description: String,
+    pub difficulty: String,
+    pub icon_emoji: String,
+    pub accent_color: String,
+    pub learning_goal: String,
+    pub generation_status: String,
+    pub share_code: String,
+    pub share_link_enabled: bool,
+    pub enrollment_xp: i32,
+    pub enrollment_score: i32,
+    pub levels_completed: i32,
+    pub due_mistakes_count: i64,
+    pub units: Vec<UnitWithLevelsDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SubmitLevelRequest {
+    pub score: i32,
+    pub accuracy: f32,
+    pub max_combo: i32,
+    pub hearts_remaining: i32,
+    pub missed_exercise_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SubmitLevelResponse {
+    pub xp_earned: i32,
+    pub score_earned: i32,
+    pub stars: i32,
+    pub user_total_xp: i32,
+    pub current_streak: i32,
+    pub longest_streak: i32,
+    pub hearts: i32,
+    pub queued_mistakes: usize,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct MistakeReviewDto {
+    pub id: Uuid,
+    pub topic_id: Uuid,
+    pub level_id: Uuid,
+    pub exercise_id: String,
+    pub exercise_snapshot: Value,
+    pub times_missed: i32,
+    pub times_reviewed: i32,
+    pub interval_days: i32,
+    pub next_review_at: DateTime<Utc>,
+    pub topic_title: Option<String>,
+    pub level_title: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReviewMistakeRequest {
+    pub was_correct: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReviewMistakeResponse {
+    pub xp_earned: i32,
+    pub hearts: i32,
+    pub next_interval_days: i32,
+    pub next_review_at: DateTime<Utc>,
+}

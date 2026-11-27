@@ -1,0 +1,47 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: brainsprout-backend
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env to your existing Postgres instance}
+      PORT: 8080
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      IMAGES_DIR: /app/storage/images
+      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-jwt-secret-key}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-change-me-to-a-long-random-aes-encryption-key}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@brainsprout.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-changeme123}
+      ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Admin}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      RUST_LOG: ${RUST_LOG:-brainsprout_backend=info,tower_http=info}
+    volumes:
+      - ./storage/images:/app/storage/images
+    # Allows reaching Postgres running on your host or exposed on a host port via host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Optional: if your existing Postgres container is on an external Docker network (not exposed to host),
+    # uncomment below and replace `my-postgres-network` with your network name, then use the Postgres service name in DATABASE_URL:
+    # networks:
+    #   - default
+    #   - my-postgres-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: brainsprout-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5175:80"
+
+# networks:
+#   my-postgres-network:
+#     external: true

@@ -1,0 +1,712 @@
+use rand::{distributions::Alphanumeric, Rng};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::{
+    error::AppError,
+    models::{
+        curriculum::{
+            enforce_image_budget, GeneratedLevelSpec, LevelContentJson, Stage1CourseResponse,
+            Stage2UnitResponse, UnitOutline,
+        },
+        topic::{CreateTopicRequest, LevelRow, TopicRow, UnitRow},
+    },
+    services::{
+        gemini::{generate_image, generate_json, resolve_runtime_ai_config, RuntimeAiConfig},
+        prompts::{pedagogical_system_prompt, stage1_user_prompt, stage2_unit_prompt, Stage2PromptParams},
+        storage::save_level_image,
+    },
+    state::AppState,
+};
+
+fn generate_share_code() -> String {
+    rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(10)
+        .map(char::from)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+pub async fn create_topic_and_start_background(
+    state: &AppState,
+    user_id: Uuid,
+    req: CreateTopicRequest,
+) -> Result<TopicRow, AppError> {
+    let prompt_clean = req.prompt.trim();
+    if prompt_clean.len() < 3 {
+        return Err(AppError::BadRequest(
+            "Please enter what you want to learn (at least 3 characters).".to_string(),
+        ));
+    }
+
+    let difficulty = req
+        .difficulty
+        .unwrap_or_else(|| "beginner".to_string())
+        .to_lowercase();
+    let learning_goal = req
+        .learning_goal
+        .unwrap_or_else(|| "Practical mastery and long-term recall".to_string());
+    let units_count = req.units_count.unwrap_or(3).clamp(2, 5);
+
+    let ai = resolve_runtime_ai_config(state).await?;
+
+    let stage1_prompt = stage1_user_prompt(
+        prompt_clean,
+        &difficulty,
+        &learning_goal,
+        units_count,
+        ai.max_images_per_unit,
+    );
+
+    let mut stage1: Stage1CourseResponse = generate_json(
+        &state.http,
+        &ai.api_key,
+        &ai.text_model_id,
+        pedagogical_system_prompt(),
+        &stage1_prompt,
+    )
+    .await?;
+
+    if stage1.units_outline.is_empty() || stage1.unit_1_levels.is_empty() {
+        return Err(AppError::ExternalApi(
+            "AI returned an incomplete curriculum. Please try again.".to_string(),
+        ));
+    }
+
+    let max_imgs = if ai.image_generation_mode == "auto" {
+        ai.max_images_per_unit.max(0) as usize
+    } else {
+        0
+    };
+    enforce_image_budget(&mut stage1.unit_1_levels, max_imgs);
+
+    let topic_id = Uuid::new_v4();
+    let share_code = generate_share_code();
+    let has_more_units = stage1.units_outline.len() > 1;
+    let initial_topic_status = if has_more_units { "generating" } else { "ready" };
+
+    let mut tx = state.pool.begin().await?;
+
+    let topic: TopicRow = sqlx::query_as(
+        r#"
+        INSERT INTO topics (
+            id, creator_id, title, prompt, description, difficulty,
+            icon_emoji, accent_color, learning_goal, generation_status,
+            share_code, share_link_enabled
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE)
+        RETURNING *
+        "#,
+    )
+    .bind(topic_id)
+    .bind(user_id)
+    .bind(&stage1.title)
+    .bind(prompt_clean)
+    .bind(&stage1.description)
+    .bind(&difficulty)
+    .bind(&stage1.icon_emoji)
+    .bind(&stage1.accent_color)
+    .bind(&learning_goal)
+    .bind(initial_topic_status)
+    .bind(&share_code)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let themes = ["green", "blue", "purple", "gold", "coral"];
+    let mut unit1_image_jobs: Vec<(Uuid, String)> = Vec::new();
+
+    for (idx, unit_outline) in stage1.units_outline.iter().enumerate() {
+        let unit_id = Uuid::new_v4();
+        let order_index = (idx + 1) as i32;
+        let is_unit_one = order_index == 1;
+        let unit_status = if is_unit_one { "ready" } else { "pending" };
+        let theme = if unit_outline.color_theme.trim().is_empty() {
+            themes[idx % themes.len()].to_string()
+        } else {
+            unit_outline.color_theme.clone()
+        };
+
+        let objectives_json = serde_json::to_value(&unit_outline.learning_objectives)
+            .unwrap_or_else(|_| json!([]));
+
+        sqlx::query(
+            r#"
+            INSERT INTO units (
+                id, topic_id, order_index, title, description,
+                color_theme, learning_objectives, generation_status
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            "#,
+        )
+        .bind(unit_id)
+        .bind(topic_id)
+        .bind(order_index)
+        .bind(&unit_outline.title)
+        .bind(&unit_outline.description)
+        .bind(&theme)
+        .bind(objectives_json)
+        .bind(unit_status)
+        .execute(&mut *tx)
+        .await?;
+
+        if is_unit_one {
+            for (l_idx, lvl) in stage1.unit_1_levels.iter().enumerate() {
+                let level_id = Uuid::new_v4();
+                let lvl_order = (l_idx + 1) as i32;
+                let image_status = if lvl.needs_image { "pending" } else { "none" };
+                let content_val = serde_json::to_value(&lvl.content).unwrap_or_else(|_| json!({}));
+
+                sqlx::query(
+                    r#"
+                    INSERT INTO levels (
+                        id, unit_id, topic_id, order_index, title, subtitle,
+                        level_type, xp_reward, needs_image, image_prompt,
+                        image_status, content_json
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    "#,
+                )
+                .bind(level_id)
+                .bind(unit_id)
+                .bind(topic_id)
+                .bind(lvl_order)
+                .bind(&lvl.title)
+                .bind(&lvl.subtitle)
+                .bind(normalize_level_type(&lvl.level_type))
+                .bind(lvl.xp_reward.clamp(10, 60))
+                .bind(lvl.needs_image)
+                .bind(&lvl.image_prompt)
+                .bind(image_status)
+                .bind(content_val)
+                .execute(&mut *tx)
+                .await?;
+
+                if lvl.needs_image {
+                    if let Some(prompt) = &lvl.image_prompt {
+                        unit1_image_jobs.push((level_id, prompt.clone()));
+                    }
+                }
+            }
+        } else {
+            // Insert placeholder levels from outline so the full winding roadmap is visible immediately
+            let stubs = if unit_outline.level_titles.is_empty() {
+                default_level_stubs()
+            } else {
+                unit_outline.level_titles.clone()
+            };
+
+            for (l_idx, stub) in stubs.iter().enumerate() {
+                let level_id = Uuid::new_v4();
+                let lvl_order = (l_idx + 1) as i32;
+                sqlx::query(
+                    r#"
+                    INSERT INTO levels (
+                        id, unit_id, topic_id, order_index, title, subtitle,
+                        level_type, xp_reward, needs_image, image_status
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, 20, FALSE, 'none')
+                    "#,
+                )
+                .bind(level_id)
+                .bind(unit_id)
+                .bind(topic_id)
+                .bind(lvl_order)
+                .bind(&stub.title)
+                .bind(&stub.subtitle)
+                .bind(normalize_level_type(&stub.level_type))
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+
+    // Enroll creator
+    sqlx::query(
+        r#"
+        INSERT INTO topic_enrollments (id, user_id, topic_id, role)
+        VALUES ($1, $2, $3, 'owner')
+        "#,
+    )
+    .bind(Uuid::new_v4())
+    .bind(user_id)
+    .bind(topic_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    let state_bg = state.clone();
+    let outline_clone = stage1.units_outline.clone();
+    let unit1_takeaways = extract_takeaways_from_levels(&stage1.unit_1_levels);
+
+    tokio::spawn(async move {
+        run_background_generation(
+            state_bg,
+            topic_id,
+            outline_clone,
+            unit1_takeaways,
+            unit1_image_jobs,
+        )
+        .await;
+    });
+
+    Ok(topic)
+}
+
+async fn run_background_generation(
+    state: AppState,
+    topic_id: Uuid,
+    outlines: Vec<UnitOutline>,
+    mut prior_takeaways: Vec<String>,
+    unit1_image_jobs: Vec<(Uuid, String)>,
+) {
+    let _permit = match state.gen_semaphore.acquire().await {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+
+    let ai = match resolve_runtime_ai_config(&state).await {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            tracing::error!("Background generation skipped (AI config error): {e}");
+            return;
+        }
+    };
+
+    // 1. Generate selective images for Unit 1
+    if ai.image_generation_mode == "auto" {
+        for (level_id, img_prompt) in unit1_image_jobs {
+            if let Err(e) = process_level_image(&state, &ai, level_id, &img_prompt).await {
+                tracing::warn!("Unit 1 image generation failed for {level_id}: {e}");
+            }
+        }
+    }
+
+    let topic: TopicRow = match sqlx::query_as("SELECT * FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await
+    {
+        Ok(Some(t)) => t,
+        _ => return,
+    };
+
+    let units: Vec<UnitRow> =
+        match sqlx::query_as("SELECT * FROM units WHERE topic_id = $1 ORDER BY order_index ASC")
+            .bind(topic_id)
+            .fetch_all(&state.pool)
+            .await
+        {
+            Ok(u) => u,
+            Err(_) => return,
+        };
+
+    // 2. Sequentially generate Units 2..N
+    for unit in units.into_iter().filter(|u| u.order_index > 1) {
+        let outline = outlines
+            .iter()
+            .find(|o| o.order_index == unit.order_index)
+            .cloned();
+
+        if let Err(e) = generate_single_unit(
+            &state,
+            &ai,
+            &topic,
+            &unit,
+            outline.as_ref(),
+            &mut prior_takeaways,
+        )
+        .await
+        {
+            tracing::error!(
+                "Unit {} generation failed for topic {}: {}",
+                unit.order_index,
+                topic.id,
+                e
+            );
+            let _ = sqlx::query(
+                "UPDATE units SET generation_status = 'failed', generation_error = $2 WHERE id = $1",
+            )
+            .bind(unit.id)
+            .bind(e.to_string())
+            .execute(&state.pool)
+            .await;
+        }
+    }
+
+    refresh_topic_generation_status(&state.pool, topic_id).await;
+}
+
+pub async fn retry_unit_generation(
+    state: &AppState,
+    topic_id: Uuid,
+    unit_id: Uuid,
+) -> Result<(), AppError> {
+    let topic: TopicRow = sqlx::query_as("SELECT * FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
+
+    let unit: UnitRow = sqlx::query_as("SELECT * FROM units WHERE id = $1 AND topic_id = $2")
+        .bind(unit_id)
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Unit not found".to_string()))?;
+
+    let ai = resolve_runtime_ai_config(state).await?;
+    let mut prior_takeaways = load_prior_takeaways(&state.pool, topic_id, unit.order_index).await;
+
+    sqlx::query("UPDATE units SET generation_status = 'generating', generation_error = NULL WHERE id = $1")
+        .bind(unit_id)
+        .execute(&state.pool)
+        .await?;
+
+    let state_bg = state.clone();
+    tokio::spawn(async move {
+        let _permit = match state_bg.gen_semaphore.acquire().await {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        if let Err(e) =
+            generate_single_unit(&state_bg, &ai, &topic, &unit, None, &mut prior_takeaways).await
+        {
+            let _ = sqlx::query(
+                "UPDATE units SET generation_status = 'failed', generation_error = $2 WHERE id = $1",
+            )
+            .bind(unit.id)
+            .bind(e.to_string())
+            .execute(&state_bg.pool)
+            .await;
+        }
+        refresh_topic_generation_status(&state_bg.pool, topic_id).await;
+    });
+
+    Ok(())
+}
+
+async fn generate_single_unit(
+    state: &AppState,
+    ai: &RuntimeAiConfig,
+    topic: &TopicRow,
+    unit: &UnitRow,
+    outline: Option<&UnitOutline>,
+    prior_takeaways: &mut Vec<String>,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "UPDATE units SET generation_status = 'generating', generation_error = NULL WHERE id = $1",
+    )
+    .bind(unit.id)
+    .execute(&state.pool)
+    .await?;
+
+    let existing_levels: Vec<LevelRow> =
+        sqlx::query_as("SELECT * FROM levels WHERE unit_id = $1 ORDER BY order_index ASC")
+            .bind(unit.id)
+            .fetch_all(&state.pool)
+            .await?;
+
+    let stubs_json = if let Some(o) = outline {
+        serde_json::to_string(&o.level_titles).unwrap_or_else(|_| "[]".to_string())
+    } else {
+        let stubs: Vec<Value> = existing_levels
+            .iter()
+            .map(|l| {
+                json!({
+                    "order_index": l.order_index,
+                    "title": l.title,
+                    "subtitle": l.subtitle,
+                    "level_type": l.level_type
+                })
+            })
+            .collect();
+        serde_json::to_string(&stubs).unwrap_or_else(|_| "[]".to_string())
+    };
+
+    let objectives: Vec<String> =
+        serde_json::from_value(unit.learning_objectives.clone()).unwrap_or_default();
+
+    let prompt = stage2_unit_prompt(Stage2PromptParams {
+        topic_title: &topic.title,
+        topic_prompt: &topic.prompt,
+        difficulty: &topic.difficulty,
+        unit_order: unit.order_index,
+        unit_title: &unit.title,
+        unit_description: &unit.description,
+        objectives: &objectives,
+        level_stubs_json: &stubs_json,
+        prior_takeaways,
+        max_images_per_unit: ai.max_images_per_unit,
+    });
+
+    let mut resp: Stage2UnitResponse = generate_json(
+        &state.http,
+        &ai.api_key,
+        &ai.text_model_id,
+        pedagogical_system_prompt(),
+        &prompt,
+    )
+    .await?;
+
+    if resp.levels.is_empty() {
+        return Err(AppError::ExternalApi(format!(
+            "AI returned 0 levels for Unit {}",
+            unit.order_index
+        )));
+    }
+
+    let max_imgs = if ai.image_generation_mode == "auto" {
+        ai.max_images_per_unit.max(0) as usize
+    } else {
+        0
+    };
+    enforce_image_budget(&mut resp.levels, max_imgs);
+
+    let mut image_jobs: Vec<(Uuid, String)> = Vec::new();
+    let mut tx = state.pool.begin().await?;
+
+    for (idx, lvl) in resp.levels.iter().enumerate() {
+        let lvl_order = (idx + 1) as i32;
+        let existing = existing_levels.iter().find(|e| e.order_index == lvl_order);
+        let content_val = serde_json::to_value(&lvl.content).unwrap_or_else(|_| json!({}));
+        let image_status = if lvl.needs_image { "pending" } else { "none" };
+
+        let level_id = if let Some(ex) = existing {
+            sqlx::query(
+                r#"
+                UPDATE levels
+                SET title = $2, subtitle = $3, level_type = $4, xp_reward = $5,
+                    needs_image = $6, image_prompt = $7, image_status = $8, content_json = $9
+                WHERE id = $1
+                "#,
+            )
+            .bind(ex.id)
+            .bind(&lvl.title)
+            .bind(&lvl.subtitle)
+            .bind(normalize_level_type(&lvl.level_type))
+            .bind(lvl.xp_reward.clamp(10, 60))
+            .bind(lvl.needs_image)
+            .bind(&lvl.image_prompt)
+            .bind(image_status)
+            .bind(content_val)
+            .execute(&mut *tx)
+            .await?;
+            ex.id
+        } else {
+            let new_id = Uuid::new_v4();
+            sqlx::query(
+                r#"
+                INSERT INTO levels (
+                    id, unit_id, topic_id, order_index, title, subtitle,
+                    level_type, xp_reward, needs_image, image_prompt,
+                    image_status, content_json
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                "#,
+            )
+            .bind(new_id)
+            .bind(unit.id)
+            .bind(topic.id)
+            .bind(lvl_order)
+            .bind(&lvl.title)
+            .bind(&lvl.subtitle)
+            .bind(normalize_level_type(&lvl.level_type))
+            .bind(lvl.xp_reward.clamp(10, 60))
+            .bind(lvl.needs_image)
+            .bind(&lvl.image_prompt)
+            .bind(image_status)
+            .bind(content_val)
+            .execute(&mut *tx)
+            .await?;
+            new_id
+        };
+
+        if lvl.needs_image {
+            if let Some(p) = &lvl.image_prompt {
+                image_jobs.push((level_id, p.clone()));
+            }
+        }
+    }
+
+    sqlx::query(
+        "UPDATE units SET generation_status = 'ready', generation_error = NULL WHERE id = $1",
+    )
+    .bind(unit.id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    prior_takeaways.extend(extract_takeaways_from_levels(&resp.levels));
+
+    if ai.image_generation_mode == "auto" {
+        for (level_id, img_prompt) in image_jobs {
+            if let Err(e) = process_level_image(state, ai, level_id, &img_prompt).await {
+                tracing::warn!("Image generation failed for level {level_id}: {e}");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub async fn process_level_image(
+    state: &AppState,
+    ai: &RuntimeAiConfig,
+    level_id: Uuid,
+    prompt: &str,
+) -> Result<String, AppError> {
+    let result = generate_image(&state.http, &ai.api_key, &ai.image_model_id, prompt).await;
+    match result {
+        Ok((bytes, mime)) => {
+            let url = save_level_image(state, level_id, &bytes, &mime).await?;
+            sqlx::query(
+                "UPDATE levels SET image_url = $2, image_status = 'ready', needs_image = TRUE WHERE id = $1",
+            )
+            .bind(level_id)
+            .bind(&url)
+            .execute(&state.pool)
+            .await?;
+            Ok(url)
+        }
+        Err(err) => {
+            let _ = sqlx::query("UPDATE levels SET image_status = 'failed' WHERE id = $1")
+                .bind(level_id)
+                .execute(&state.pool)
+                .await;
+            Err(err)
+        }
+    }
+}
+
+pub async fn refresh_topic_generation_status(pool: &PgPool, topic_id: Uuid) {
+    let statuses: Vec<(String,)> =
+        match sqlx::query_as("SELECT generation_status FROM units WHERE topic_id = $1")
+            .bind(topic_id)
+            .fetch_all(pool)
+            .await
+        {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+
+    let any_pending_or_gen = statuses
+        .iter()
+        .any(|(s,)| s == "pending" || s == "generating");
+    let any_failed = statuses.iter().any(|(s,)| s == "failed");
+
+    let next_status = if any_pending_or_gen {
+        "generating"
+    } else if any_failed {
+        "partial_failed"
+    } else {
+        "ready"
+    };
+
+    let _ = sqlx::query("UPDATE topics SET generation_status = $2, updated_at = NOW() WHERE id = $1")
+        .bind(topic_id)
+        .bind(next_status)
+        .execute(pool)
+        .await;
+}
+
+pub async fn recover_interrupted_jobs(pool: &PgPool) {
+    let _ = sqlx::query(
+        "UPDATE units SET generation_status = 'failed', generation_error = 'Interrupted by server restart — click Retry' WHERE generation_status IN ('pending', 'generating')",
+    )
+    .execute(pool)
+    .await;
+
+    let _ = sqlx::query("UPDATE levels SET image_status = 'failed' WHERE image_status = 'pending'")
+        .execute(pool)
+        .await;
+
+    let topic_ids: Vec<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM topics WHERE generation_status = 'generating'")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+
+    for (tid,) in topic_ids {
+        refresh_topic_generation_status(pool, tid).await;
+    }
+}
+
+async fn load_prior_takeaways(pool: &PgPool, topic_id: Uuid, before_unit_order: i32) -> Vec<String> {
+    let rows: Vec<(Option<Value>,)> = sqlx::query_as(
+        r#"
+        SELECT l.content_json
+        FROM levels l
+        JOIN units u ON u.id = l.unit_id
+        WHERE l.topic_id = $1 AND u.order_index < $2 AND l.content_json IS NOT NULL
+        ORDER BY u.order_index ASC, l.order_index ASC
+        "#,
+    )
+    .bind(topic_id)
+    .bind(before_unit_order)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let mut out = Vec::new();
+    for (val,) in rows {
+        if let Some(v) = val {
+            if let Ok(content) = serde_json::from_value::<LevelContentJson>(v) {
+                for card in content.concept_cards {
+                    out.push(format!("{}: {}", card.title, card.key_takeaway));
+                }
+            }
+        }
+    }
+    out.into_iter().take(10).collect()
+}
+
+fn extract_takeaways_from_levels(levels: &[GeneratedLevelSpec]) -> Vec<String> {
+    levels
+        .iter()
+        .flat_map(|l| l.content.concept_cards.iter())
+        .map(|c| format!("{}: {}", c.title, c.key_takeaway))
+        .take(8)
+        .collect()
+}
+
+fn normalize_level_type(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "practice" => "practice",
+        "boss_review" | "boss" | "review" => "boss_review",
+        _ => "lesson",
+    }
+}
+
+fn default_level_stubs() -> Vec<crate::models::curriculum::UnitOutlineLevelStub> {
+    use crate::models::curriculum::UnitOutlineLevelStub;
+    vec![
+        UnitOutlineLevelStub {
+            order_index: 1,
+            title: "Core Foundations".into(),
+            subtitle: "Mental model & key ideas".into(),
+            level_type: "lesson".into(),
+        },
+        UnitOutlineLevelStub {
+            order_index: 2,
+            title: "Deeper Mechanics".into(),
+            subtitle: "Patterns & nuances".into(),
+            level_type: "lesson".into(),
+        },
+        UnitOutlineLevelStub {
+            order_index: 3,
+            title: "Active Practice".into(),
+            subtitle: "Mixed recall drills".into(),
+            level_type: "practice".into(),
+        },
+        UnitOutlineLevelStub {
+            order_index: 4,
+            title: "Unit Boss Challenge".into(),
+            subtitle: "Mastery checkpoint".into(),
+            level_type: "boss_review".into(),
+        },
+    ]
+}

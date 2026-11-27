@@ -1,0 +1,475 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{
+    crypto::decrypt_secret,
+    error::AppError,
+    models::{
+        curriculum::strip_json_fences,
+        settings::{AppSettingsRow, DiscoveredModel},
+    },
+    state::AppState,
+};
+
+#[derive(Clone, Debug)]
+pub struct RuntimeAiConfig {
+    pub api_key: String,
+    pub text_model_id: String,
+    pub image_model_id: String,
+    pub image_generation_mode: String,
+    pub max_images_per_unit: i32,
+}
+
+pub async fn resolve_runtime_ai_config(state: &AppState) -> Result<RuntimeAiConfig, AppError> {
+    let settings: AppSettingsRow = sqlx::query_as("SELECT * FROM app_settings WHERE id = 1")
+        .fetch_one(&state.pool)
+        .await?;
+
+    let api_key = if let Some(enc) = settings.gemini_api_key_enc.as_deref() {
+        decrypt_secret(enc, &state.config.app_encryption_key)?
+    } else if let Some(fallback) = state.config.gemini_api_key_fallback.clone() {
+        fallback
+    } else {
+        return Err(AppError::BadRequest(
+            "Gemini API key is not configured yet. Ask an admin to set it in Settings."
+                .to_string(),
+        ));
+    };
+
+    Ok(RuntimeAiConfig {
+        api_key,
+        text_model_id: settings.active_text_model_id,
+        image_model_id: settings.active_image_model_id,
+        image_generation_mode: settings.image_generation_mode,
+        max_images_per_unit: settings.max_images_per_unit,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiCandidateResponse {
+    candidates: Option<Vec<GeminiCandidate>>,
+    error: Option<GeminiErrorBody>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiErrorBody {
+    message: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiCandidate {
+    content: Option<GeminiContent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiContent {
+    parts: Option<Vec<GeminiPart>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiPart {
+    text: Option<String>,
+    #[serde(alias = "inlineData", alias = "inline_data")]
+    inline_data: Option<GeminiInlineData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiInlineData {
+    #[serde(alias = "mimeType", alias = "mime_type")]
+    mime_type: String,
+    data: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatTurn {
+    pub role: String, // "user" or "model"
+    pub text: String,
+}
+
+async fn call_gemini_text_raw(
+    http: &reqwest::Client,
+    api_key: &str,
+    model_id: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    json_mode: bool,
+) -> Result<String, AppError> {
+    let turns = [ChatTurn {
+        role: "user".to_string(),
+        text: user_prompt.to_string(),
+    }];
+    chat_text(http, api_key, model_id, system_prompt, &turns, json_mode).await
+}
+
+pub async fn chat_text(
+    http: &reqwest::Client,
+    api_key: &str,
+    model_id: &str,
+    system_prompt: &str,
+    turns: &[ChatTurn],
+    json_mode: bool,
+) -> Result<String, AppError> {
+    if turns.is_empty() {
+        return Err(AppError::BadRequest(
+            "At least one chat message is required".to_string(),
+        ));
+    }
+
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+    );
+
+    let mut generation_config = json!({
+        "temperature": if json_mode { 0.65 } else { 0.6 },
+        "maxOutputTokens": 2048
+    });
+    if json_mode {
+        generation_config["responseMimeType"] = json!("application/json");
+    }
+
+    let contents: Vec<Value> = turns
+        .iter()
+        .map(|t| {
+            json!({
+                "role": t.role,
+                "parts": [{ "text": t.text }]
+            })
+        })
+        .collect();
+
+    let body = json!({
+        "systemInstruction": {
+            "parts": [{ "text": system_prompt }]
+        },
+        "contents": contents,
+        "generationConfig": generation_config
+    });
+
+    let resp = http
+        .post(&url)
+        .header("x-goog-api-key", api_key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| AppError::ExternalApi(format!("Failed to connect to Gemini: {e}")))?;
+
+    let status = resp.status();
+    let payload: GeminiCandidateResponse = resp
+        .json()
+        .await
+        .map_err(|e| AppError::ExternalApi(format!("Invalid Gemini response payload: {e}")))?;
+
+    if !status.is_success() {
+        let msg = payload
+            .error
+            .and_then(|e| e.message)
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(AppError::ExternalApi(format!(
+            "Gemini API error ({model_id}): {msg}"
+        )));
+    }
+
+    let text = payload
+        .candidates
+        .and_then(|mut c| c.pop())
+        .and_then(|c| c.content)
+        .and_then(|c| c.parts)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.text)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    if text.trim().is_empty() {
+        return Err(AppError::ExternalApi(
+            "Gemini returned an empty text response".to_string(),
+        ));
+    }
+
+    Ok(text.trim().to_string())
+}
+
+pub async fn chat_json<T: DeserializeOwned>(
+    http: &reqwest::Client,
+    api_key: &str,
+    model_id: &str,
+    system_prompt: &str,
+    turns: &[ChatTurn],
+) -> Result<T, AppError> {
+    let raw = chat_text(http, api_key, model_id, system_prompt, turns, true).await?;
+    let cleaned = strip_json_fences(&raw);
+
+    match serde_json::from_str::<T>(&cleaned) {
+        Ok(parsed) => Ok(parsed),
+        Err(first_err) => {
+            tracing::warn!("Gemini A2UI JSON parse failed, attempting 1-shot repair: {first_err}");
+            let last_question = turns
+                .last()
+                .map(|t| t.text.as_str())
+                .unwrap_or("Clarify the topic");
+            let repair_prompt = format!(
+                "The previous output had a JSON syntax/schema error ({first_err}). Fix it to strictly match the requested A2UI JSON schema and return ONLY valid JSON with zero markdown fences.\n\nLearner request:\n{last_question}\n\nMalformed JSON to fix:\n{cleaned}"
+            );
+            let repaired_raw = call_gemini_text_raw(
+                http,
+                api_key,
+                model_id,
+                "You fix malformed JSON to strictly match the requested schema. Output JSON only.",
+                &repair_prompt,
+                true,
+            )
+            .await?;
+            let repaired_clean = strip_json_fences(&repaired_raw);
+            serde_json::from_str::<T>(&repaired_clean).map_err(|e| {
+                AppError::ExternalApi(format!(
+                    "AI generated invalid A2UI JSON even after repair: {e}"
+                ))
+            })
+        }
+    }
+}
+
+pub async fn generate_json<T: DeserializeOwned>(
+    http: &reqwest::Client,
+    api_key: &str,
+    model_id: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+) -> Result<T, AppError> {
+    let raw = call_gemini_text_raw(http, api_key, model_id, system_prompt, user_prompt, true).await?;
+    let cleaned = strip_json_fences(&raw);
+
+    match serde_json::from_str::<T>(&cleaned) {
+        Ok(parsed) => Ok(parsed),
+        Err(first_err) => {
+            tracing::warn!("Gemini JSON parse failed, attempting 1-shot repair: {first_err}");
+            let repair_prompt = format!(
+                "The previous output had a JSON syntax/schema error ({first_err}). Fix it to strictly match the schema in the original request below and return ONLY valid JSON with zero markdown fences.\n\nOriginal request:\n{user_prompt}\n\nMalformed JSON to fix:\n{cleaned}"
+            );
+            let repaired_raw = call_gemini_text_raw(
+                http,
+                api_key,
+                model_id,
+                "You fix malformed JSON to strictly match the requested schema. Output JSON only.",
+                &repair_prompt,
+                true,
+            )
+            .await?;
+            let repaired_clean = strip_json_fences(&repaired_raw);
+            serde_json::from_str::<T>(&repaired_clean).map_err(|e| {
+                AppError::ExternalApi(format!(
+                    "AI generated invalid JSON even after repair: {e}"
+                ))
+            })
+        }
+    }
+}
+
+pub async fn generate_image(
+    http: &reqwest::Client,
+    api_key: &str,
+    model_id: &str,
+    prompt: &str,
+) -> Result<(Vec<u8>, String), AppError> {
+    let styled_prompt = format!(
+        "Clean flat modern educational diagram illustration on a soft cream background, friendly Duolingo-style vector clarity, high contrast, minimal text labels: {prompt}"
+    );
+
+    // Support Imagen models via :predict as well as Gemini native image models via :generateContent
+    if model_id.to_ascii_lowercase().starts_with("imagen-") {
+        let url = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{model_id}:predict"
+        );
+        let body = json!({
+            "instances": [{ "prompt": styled_prompt }],
+            "parameters": { "sampleCount": 1, "aspectRatio": "16:9" }
+        });
+        let resp = http
+            .post(&url)
+            .header("x-goog-api-key", api_key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| AppError::ExternalApi(format!("Imagen request failed: {e}")))?;
+
+        let status = resp.status();
+        let val: Value = resp
+            .json()
+            .await
+            .map_err(|e| AppError::ExternalApi(format!("Invalid Imagen response: {e}")))?;
+        if !status.is_success() {
+            return Err(AppError::ExternalApi(format!(
+                "Imagen error ({status}): {}",
+                val.to_string().chars().take(280).collect::<String>()
+            )));
+        }
+        let b64 = val["predictions"][0]["bytesBase64Encoded"]
+            .as_str()
+            .ok_or_else(|| AppError::ExternalApi("No image bytes in Imagen response".to_string()))?;
+        let mime = val["predictions"][0]["mimeType"]
+            .as_str()
+            .unwrap_or("image/png")
+            .to_string();
+        let bytes = B64
+            .decode(b64)
+            .map_err(|e| AppError::ExternalApi(format!("Invalid base64 image: {e}")))?;
+        return Ok((bytes, mime));
+    }
+
+    // Standard Gemini native image generation (omit systemInstruction to avoid 400 Bad Request)
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+    );
+    let body = json!({
+        "contents": [{
+            "parts": [{ "text": styled_prompt }]
+        }],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": {
+                "aspectRatio": "16:9"
+            }
+        }
+    });
+
+    let resp = http
+        .post(&url)
+        .header("x-goog-api-key", api_key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| AppError::ExternalApi(format!("Gemini image request failed: {e}")))?;
+
+    let status = resp.status();
+    let payload: GeminiCandidateResponse = resp
+        .json()
+        .await
+        .map_err(|e| AppError::ExternalApi(format!("Invalid Gemini image response: {e}")))?;
+
+    if !status.is_success() {
+        let msg = payload
+            .error
+            .and_then(|e| e.message)
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(AppError::ExternalApi(format!(
+            "Gemini image error ({model_id}): {msg}"
+        )));
+    }
+
+    let inline = payload
+        .candidates
+        .and_then(|mut c| c.pop())
+        .and_then(|c| c.content)
+        .and_then(|c| c.parts)
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|p| p.inline_data)
+        .ok_or_else(|| {
+            AppError::ExternalApi(format!(
+                "Model '{model_id}' did not return inline image data"
+            ))
+        })?;
+
+    let bytes = B64
+        .decode(&inline.data)
+        .map_err(|e| AppError::ExternalApi(format!("Failed decoding image base64: {e}")))?;
+
+    Ok((bytes, inline.mime_type))
+}
+
+pub async fn test_api_key(
+    http: &reqwest::Client,
+    api_key: &str,
+    model_id: &str,
+) -> Result<String, AppError> {
+    let text = call_gemini_text_raw(
+        http,
+        api_key,
+        model_id,
+        "Reply briefly.",
+        "Reply with exact words: BrainSprout connected!",
+        false,
+    )
+    .await?;
+    Ok(text.trim().to_string())
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiListModelsResponse {
+    models: Option<Vec<GeminiListedModel>>,
+    error: Option<GeminiErrorBody>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiListedModel {
+    name: String,
+    display_name: Option<String>,
+    description: Option<String>,
+    supported_generation_methods: Option<Vec<String>>,
+}
+
+pub async fn discover_models(
+    http: &reqwest::Client,
+    api_key: &str,
+    existing_ids: &[String],
+) -> Result<Vec<DiscoveredModel>, AppError> {
+    let url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100";
+    let resp = http
+        .get(url)
+        .header("x-goog-api-key", api_key)
+        .send()
+        .await
+        .map_err(|e| AppError::ExternalApi(format!("Failed listing Gemini models: {e}")))?;
+
+    let status = resp.status();
+    let payload: GeminiListModelsResponse = resp
+        .json()
+        .await
+        .map_err(|e| AppError::ExternalApi(format!("Invalid models list response: {e}")))?;
+
+    if !status.is_success() {
+        let msg = payload
+            .error
+            .and_then(|e| e.message)
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(AppError::ExternalApi(format!(
+            "Failed to discover models: {msg}"
+        )));
+    }
+
+    let mut out = Vec::new();
+    for m in payload.models.unwrap_or_default() {
+        let clean_id = m.name.strip_prefix("models/").unwrap_or(&m.name).to_string();
+        let methods = m.supported_generation_methods.unwrap_or_default();
+        if !methods
+            .iter()
+            .any(|meth| meth == "generateContent" || meth == "predict")
+        {
+            continue;
+        }
+
+        let lower = clean_id.to_ascii_lowercase();
+        let suggested_type = if lower.contains("image")
+            || lower.contains("imagen")
+            || lower.contains("nano-banana")
+        {
+            "image"
+        } else {
+            "text"
+        }
+        .to_string();
+
+        out.push(DiscoveredModel {
+            already_registered: existing_ids.contains(&clean_id),
+            model_id: clean_id.clone(),
+            display_name: m.display_name.unwrap_or(clean_id),
+            suggested_type,
+            description: m.description.unwrap_or_default(),
+        });
+    }
+
+    Ok(out)
+}

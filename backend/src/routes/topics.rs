@@ -1,0 +1,428 @@
+use axum::{
+    extract::{Path, State},
+    Json,
+};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::{
+    error::AppError,
+    middleware::auth::{AiApprovedUser, AuthUser},
+    models::topic::{
+        CreateTopicRequest, LevelRow, LevelWithProgressDto, TopicDetailDto, TopicRow,
+        TopicSummaryDto, UnitRow, UnitWithLevelsDto,
+    },
+    services::{
+        gemini::resolve_runtime_ai_config,
+        generator::{
+            create_topic_and_start_background, process_level_image, retry_unit_generation,
+        },
+        storage::{delete_stored_image_best_effort, resolve_stored_image_url},
+    },
+    state::AppState,
+};
+
+pub async fn list_topics(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<Vec<TopicSummaryDto>>, AppError> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        id: Uuid,
+        creator_id: Uuid,
+        creator_username: String,
+        role: String,
+        title: String,
+        prompt: String,
+        description: String,
+        difficulty: String,
+        icon_emoji: String,
+        accent_color: String,
+        learning_goal: String,
+        generation_status: String,
+        share_code: String,
+        share_link_enabled: bool,
+        total_units: i64,
+        ready_units: i64,
+        total_levels: i64,
+        levels_completed: i32,
+        total_xp: i32,
+        total_score: i32,
+        due_mistakes_count: i64,
+        last_played_at: Option<chrono::DateTime<chrono::Utc>>,
+        created_at: chrono::DateTime<chrono::Utc>,
+    }
+
+    let rows: Vec<Row> = sqlx::query_as(
+        r#"
+        SELECT
+            t.id,
+            t.creator_id,
+            c.username AS creator_username,
+            e.role,
+            t.title,
+            t.prompt,
+            t.description,
+            t.difficulty,
+            t.icon_emoji,
+            t.accent_color,
+            t.learning_goal,
+            t.generation_status,
+            t.share_code,
+            t.share_link_enabled,
+            (SELECT COUNT(*) FROM units u WHERE u.topic_id = t.id) AS total_units,
+            (SELECT COUNT(*) FROM units u WHERE u.topic_id = t.id AND u.generation_status = 'ready') AS ready_units,
+            (SELECT COUNT(*) FROM levels l WHERE l.topic_id = t.id) AS total_levels,
+            e.levels_completed,
+            e.total_xp,
+            e.total_score,
+            (SELECT COUNT(*) FROM user_mistake_reviews m WHERE m.topic_id = t.id AND m.user_id = $1 AND m.next_review_at <= NOW()) AS due_mistakes_count,
+            e.last_played_at,
+            t.created_at
+        FROM topic_enrollments e
+        JOIN topics t ON t.id = e.topic_id
+        JOIN users c ON c.id = t.creator_id
+        WHERE e.user_id = $1
+        ORDER BY COALESCE(e.last_played_at, t.created_at) DESC
+        "#,
+    )
+    .bind(auth.id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let dtos = rows
+        .into_iter()
+        .map(|r| TopicSummaryDto {
+            id: r.id,
+            creator_id: r.creator_id,
+            creator_username: r.creator_username,
+            role: r.role,
+            title: r.title,
+            prompt: r.prompt,
+            description: r.description,
+            difficulty: r.difficulty,
+            icon_emoji: r.icon_emoji,
+            accent_color: r.accent_color,
+            learning_goal: r.learning_goal,
+            generation_status: r.generation_status,
+            share_code: r.share_code,
+            share_link_enabled: r.share_link_enabled,
+            total_units: r.total_units,
+            ready_units: r.ready_units,
+            total_levels: r.total_levels,
+            levels_completed: r.levels_completed,
+            total_xp: r.total_xp,
+            total_score: r.total_score,
+            due_mistakes_count: r.due_mistakes_count,
+            last_played_at: r.last_played_at,
+            created_at: r.created_at,
+        })
+        .collect();
+
+    Ok(Json(dtos))
+}
+
+pub async fn create_topic(
+    State(state): State<AppState>,
+    AiApprovedUser(auth): AiApprovedUser,
+    Json(req): Json<CreateTopicRequest>,
+) -> Result<Json<TopicRow>, AppError> {
+    let topic = create_topic_and_start_background(&state, auth.id, req).await?;
+    Ok(Json(topic))
+}
+
+pub async fn get_topic(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(topic_id): Path<Uuid>,
+) -> Result<Json<TopicDetailDto>, AppError> {
+    #[derive(sqlx::FromRow)]
+    struct TopicJoined {
+        id: Uuid,
+        creator_id: Uuid,
+        creator_username: String,
+        role: String,
+        title: String,
+        prompt: String,
+        description: String,
+        difficulty: String,
+        icon_emoji: String,
+        accent_color: String,
+        learning_goal: String,
+        generation_status: String,
+        share_code: String,
+        share_link_enabled: bool,
+        enrollment_xp: i32,
+        enrollment_score: i32,
+        levels_completed: i32,
+    }
+
+    let topic: TopicJoined = sqlx::query_as(
+        r#"
+        SELECT
+            t.id, t.creator_id, c.username AS creator_username, e.role,
+            t.title, t.prompt, t.description, t.difficulty, t.icon_emoji,
+            t.accent_color, t.learning_goal, t.generation_status, t.share_code,
+            t.share_link_enabled,
+            e.total_xp AS enrollment_xp,
+            e.total_score AS enrollment_score,
+            e.levels_completed
+        FROM topic_enrollments e
+        JOIN topics t ON t.id = e.topic_id
+        JOIN users c ON c.id = t.creator_id
+        WHERE e.user_id = $1 AND e.topic_id = $2
+        "#,
+    )
+    .bind(auth.id)
+    .bind(topic_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Topic not found in your library".to_string()))?;
+
+    let due_mistakes: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM user_mistake_reviews WHERE user_id = $1 AND topic_id = $2 AND next_review_at <= NOW()",
+    )
+    .bind(auth.id)
+    .bind(topic_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let units: Vec<UnitRow> =
+        sqlx::query_as("SELECT * FROM units WHERE topic_id = $1 ORDER BY order_index ASC")
+            .bind(topic_id)
+            .fetch_all(&state.pool)
+            .await?;
+
+    let levels: Vec<LevelRow> = sqlx::query_as(
+        r#"
+        SELECT l.*
+        FROM levels l
+        JOIN units u ON u.id = l.unit_id
+        WHERE l.topic_id = $1
+        ORDER BY u.order_index ASC, l.order_index ASC
+        "#,
+    )
+    .bind(topic_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    #[derive(sqlx::FromRow)]
+    struct ProgRow {
+        level_id: Uuid,
+        completed: bool,
+        best_score: i32,
+        best_accuracy: f32,
+        stars: i32,
+        xp_earned: i32,
+        attempts: i32,
+    }
+
+    let progress_rows: Vec<ProgRow> = sqlx::query_as(
+        "SELECT level_id, completed, best_score, best_accuracy, stars, xp_earned, attempts FROM user_level_progress WHERE user_id = $1 AND topic_id = $2",
+    )
+    .bind(auth.id)
+    .bind(topic_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let (r2_public_base_url,): (Option<String>,) =
+        sqlx::query_as("SELECT r2_public_base_url FROM app_settings WHERE id = 1")
+            .fetch_one(&state.pool)
+            .await?;
+
+    // Compute sequential unlock state: first incomplete ready level is unlocked, plus all completed levels
+    let mut prev_completed = true;
+    let mut unit_dtos = Vec::with_capacity(units.len());
+
+    for unit in units {
+        let unit_ready = unit.generation_status == "ready";
+        let unit_levels: Vec<LevelRow> = levels
+            .iter()
+            .filter(|l| l.unit_id == unit.id)
+            .cloned()
+            .collect();
+
+        let mut level_dtos = Vec::with_capacity(unit_levels.len());
+        for lvl in unit_levels {
+            let prog = progress_rows.iter().find(|p| p.level_id == lvl.id);
+            let completed = prog.map(|p| p.completed).unwrap_or(false);
+            let unlocked = unit_ready && lvl.content_json.is_some() && (completed || prev_completed);
+            prev_completed = completed;
+            let resolved_image_url = lvl
+                .image_url
+                .map(|u| resolve_stored_image_url(&u, r2_public_base_url.as_deref()));
+
+            level_dtos.push(LevelWithProgressDto {
+                id: lvl.id,
+                unit_id: lvl.unit_id,
+                order_index: lvl.order_index,
+                title: lvl.title,
+                subtitle: lvl.subtitle,
+                level_type: lvl.level_type,
+                xp_reward: lvl.xp_reward,
+                needs_image: lvl.needs_image,
+                image_prompt: lvl.image_prompt,
+                image_url: resolved_image_url,
+                image_status: lvl.image_status,
+                content_json: lvl.content_json,
+                unlocked,
+                completed,
+                best_score: prog.map(|p| p.best_score).unwrap_or(0),
+                best_accuracy: prog.map(|p| p.best_accuracy).unwrap_or(0.0),
+                stars: prog.map(|p| p.stars).unwrap_or(0),
+                xp_earned: prog.map(|p| p.xp_earned).unwrap_or(0),
+                attempts: prog.map(|p| p.attempts).unwrap_or(0),
+            });
+        }
+
+        unit_dtos.push(UnitWithLevelsDto {
+            id: unit.id,
+            order_index: unit.order_index,
+            title: unit.title,
+            description: unit.description,
+            color_theme: unit.color_theme,
+            learning_objectives: unit.learning_objectives,
+            generation_status: unit.generation_status,
+            generation_error: unit.generation_error,
+            levels: level_dtos,
+        });
+    }
+
+    Ok(Json(TopicDetailDto {
+        id: topic.id,
+        creator_id: topic.creator_id,
+        creator_username: topic.creator_username,
+        role: topic.role,
+        title: topic.title,
+        prompt: topic.prompt,
+        description: topic.description,
+        difficulty: topic.difficulty,
+        icon_emoji: topic.icon_emoji,
+        accent_color: topic.accent_color,
+        learning_goal: topic.learning_goal,
+        generation_status: topic.generation_status,
+        share_code: topic.share_code,
+        share_link_enabled: topic.share_link_enabled,
+        enrollment_xp: topic.enrollment_xp,
+        enrollment_score: topic.enrollment_score,
+        levels_completed: topic.levels_completed,
+        due_mistakes_count: due_mistakes.0,
+        units: unit_dtos,
+    }))
+}
+
+pub async fn get_topic_json(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(topic_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    let detail = get_topic(State(state), auth, Path(topic_id)).await?.0;
+    Ok(Json(serde_json::to_value(detail).unwrap_or_else(|_| json!({}))))
+}
+
+pub async fn delete_topic(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(topic_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    let topic: Option<TopicRow> = sqlx::query_as("SELECT * FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await?;
+
+    let topic = topic.ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
+
+    if topic.creator_id == auth.id {
+        let img_urls: Vec<(Option<String>,)> =
+            sqlx::query_as("SELECT image_url FROM levels WHERE topic_id = $1 AND image_url IS NOT NULL")
+                .bind(topic_id)
+                .fetch_all(&state.pool)
+                .await?;
+
+        sqlx::query("DELETE FROM topics WHERE id = $1")
+            .bind(topic_id)
+            .execute(&state.pool)
+            .await?;
+
+        for (maybe_url,) in img_urls {
+            if let Some(url) = maybe_url {
+                delete_stored_image_best_effort(&state, &url).await;
+            }
+        }
+        Ok(Json(json!({ "ok": true, "action": "deleted" })))
+    } else {
+        sqlx::query("DELETE FROM topic_enrollments WHERE user_id = $1 AND topic_id = $2")
+            .bind(auth.id)
+            .bind(topic_id)
+            .execute(&state.pool)
+            .await?;
+        Ok(Json(json!({ "ok": true, "action": "unenrolled" })))
+    }
+}
+
+pub async fn retry_unit(
+    State(state): State<AppState>,
+    AiApprovedUser(auth): AiApprovedUser,
+    Path((topic_id, unit_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, AppError> {
+    let enrolled: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM topic_enrollments WHERE user_id = $1 AND topic_id = $2",
+    )
+    .bind(auth.id)
+    .bind(topic_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    if enrolled.is_none() {
+        return Err(AppError::Forbidden("Not enrolled in this topic".to_string()));
+    }
+
+    retry_unit_generation(&state, topic_id, unit_id).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn generate_level_image(
+    State(state): State<AppState>,
+    AiApprovedUser(auth): AiApprovedUser,
+    Path((topic_id, level_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, AppError> {
+    let enrolled: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM topic_enrollments WHERE user_id = $1 AND topic_id = $2",
+    )
+    .bind(auth.id)
+    .bind(topic_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    if enrolled.is_none() {
+        return Err(AppError::Forbidden("Not enrolled in this topic".to_string()));
+    }
+
+    let lvl: LevelRow =
+        sqlx::query_as("SELECT * FROM levels WHERE id = $1 AND topic_id = $2")
+            .bind(level_id)
+            .bind(topic_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Level not found".to_string()))?;
+
+    let prompt = lvl
+        .image_prompt
+        .unwrap_or_else(|| format!("Educational visual diagram explaining: {} — {}", lvl.title, lvl.subtitle));
+
+    sqlx::query("UPDATE levels SET image_status = 'pending', image_prompt = $2 WHERE id = $1")
+        .bind(level_id)
+        .bind(&prompt)
+        .execute(&state.pool)
+        .await?;
+
+    let ai = resolve_runtime_ai_config(&state).await?;
+    let stored_ref = process_level_image(&state, &ai, level_id, &prompt).await?;
+    let (r2_public_base_url,): (Option<String>,) =
+        sqlx::query_as("SELECT r2_public_base_url FROM app_settings WHERE id = 1")
+            .fetch_one(&state.pool)
+            .await?;
+    let image_url = resolve_stored_image_url(&stored_ref, r2_public_base_url.as_deref());
+
+    Ok(Json(json!({ "ok": true, "image_url": image_url })))
+}

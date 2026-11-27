@@ -1,0 +1,877 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import {
+  KeyRound,
+  Sparkles,
+  Plus,
+  Trash2,
+  Pencil,
+  Check,
+  X,
+  Volume2,
+  Cloud,
+  HardDrive,
+  Search,
+  AlertCircle,
+  CheckCircle2,
+  Users,
+  RefreshCw,
+  ShieldCheck,
+  Clock,
+} from 'lucide-vue-next';
+import { useSettingsStore } from '../stores/settings';
+import { useAuthStore } from '../stores/auth';
+import { useAudioStore } from '../stores/audio';
+import { apiRequest } from '../api/client';
+import type { AdminUserSummary, AiModel, DiscoveredModel, UserProfile } from '../types';
+
+const settingsStore = useSettingsStore();
+const auth = useAuthStore();
+const audio = useAudioStore();
+
+const isAdmin = computed(() => Boolean(auth.user?.is_admin));
+const textModels = computed(() => settingsStore.models.filter((m) => m.model_type === 'text'));
+const imageModels = computed(() => settingsStore.models.filter((m) => m.model_type === 'image'));
+
+// AI Settings Form
+const geminiKeyInput = ref('');
+const activeTextModelId = ref('');
+const activeImageModelId = ref('');
+const imageMode = ref<'auto' | 'off'>('auto');
+const maxImagesPerUnit = ref(2);
+
+// Storage / Cloudflare R2 Form
+const storageProvider = ref<'local' | 'r2'>('local');
+const r2AccountId = ref('');
+const r2BucketName = ref('');
+const r2AccessKeyId = ref('');
+const r2SecretAccessKey = ref('');
+const r2PublicBaseUrl = ref('');
+
+// Personal Preferences
+const displayName = ref('');
+const dailyXpGoal = ref(50);
+
+// Model Manager
+const newModelId = ref('');
+const newDisplayName = ref('');
+const newModelType = ref<'text' | 'image'>('text');
+const newModelNotes = ref('');
+const editingId = ref<string | null>(null);
+const editDisplayName = ref('');
+const editNotes = ref('');
+const discovered = ref<DiscoveredModel[]>([]);
+const discovering = ref(false);
+
+const statusMsg = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
+const savingAi = ref(false);
+const testingGemini = ref(false);
+const testingR2 = ref(false);
+
+// Admin User Approvals
+const adminUsers = ref<AdminUserSummary[]>([]);
+const loadingUsers = ref(false);
+const updatingUserId = ref<string | null>(null);
+const pendingUsersCount = computed(
+  () => adminUsers.value.filter((u) => !u.is_admin && !u.ai_approved).length,
+);
+
+async function fetchAdminUsers() {
+  if (!isAdmin.value) return;
+  loadingUsers.value = true;
+  try {
+    adminUsers.value = await apiRequest<AdminUserSummary[]>('/admin/users');
+  } catch (err) {
+    statusMsg.value = {
+      type: 'err',
+      text: err instanceof Error ? err.message : 'Failed to load users',
+    };
+  } finally {
+    loadingUsers.value = false;
+  }
+}
+
+async function setUserApproval(u: AdminUserSummary, approve: boolean) {
+  updatingUserId.value = u.id;
+  statusMsg.value = null;
+  try {
+    const updated = await apiRequest<AdminUserSummary>(`/admin/users/${u.id}/approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ ai_approved: approve }),
+    });
+    const idx = adminUsers.value.findIndex((item) => item.id === u.id);
+    if (idx !== -1) adminUsers.value[idx] = updated;
+    if (approve) {
+      audio.sfx.playCorrect(1);
+      statusMsg.value = {
+        type: 'ok',
+        text: `Approved @${updated.username} to generate topics and use Sprout AI chat.`,
+      };
+    } else {
+      audio.sfx.playClick();
+      statusMsg.value = {
+        type: 'ok',
+        text: `Revoked topic generation & AI chat access for @${updated.username}.`,
+      };
+    }
+  } catch (err) {
+    audio.sfx.playWrong();
+    statusMsg.value = {
+      type: 'err',
+      text: err instanceof Error ? err.message : 'Failed to update user approval',
+    };
+  } finally {
+    updatingUserId.value = null;
+  }
+}
+
+function hydrateForm() {
+  const s = settingsStore.settings;
+  if (s) {
+    activeTextModelId.value = s.active_text_model_id;
+    activeImageModelId.value = s.active_image_model_id;
+    imageMode.value = s.image_generation_mode;
+    maxImagesPerUnit.value = s.max_images_per_unit;
+    storageProvider.value = s.image_storage_provider;
+    r2AccountId.value = s.r2_account_id || '';
+    r2BucketName.value = s.r2_bucket_name || '';
+    r2PublicBaseUrl.value = s.r2_public_base_url || '';
+  }
+  if (auth.user) {
+    displayName.value = auth.user.display_name;
+    dailyXpGoal.value = auth.user.daily_xp_goal;
+  }
+}
+
+watch(() => settingsStore.settings, hydrateForm, { immediate: true });
+
+onMounted(async () => {
+  await Promise.all([
+    settingsStore.fetchAll(),
+    isAdmin.value ? fetchAdminUsers() : Promise.resolve(),
+  ]);
+  hydrateForm();
+});
+
+async function saveAiAndStorageSettings() {
+  savingAi.value = true;
+  statusMsg.value = null;
+  try {
+    await settingsStore.updateSettings({
+      gemini_api_key: geminiKeyInput.value.trim() || undefined,
+      active_text_model_id: activeTextModelId.value,
+      active_image_model_id: activeImageModelId.value,
+      image_generation_mode: imageMode.value,
+      max_images_per_unit: maxImagesPerUnit.value,
+      image_storage_provider: storageProvider.value,
+      r2_account_id: r2AccountId.value.trim(),
+      r2_bucket_name: r2BucketName.value.trim(),
+      r2_access_key_id: r2AccessKeyId.value.trim() || undefined,
+      r2_secret_access_key: r2SecretAccessKey.value.trim() || undefined,
+      r2_public_base_url: r2PublicBaseUrl.value.trim(),
+    });
+    geminiKeyInput.value = '';
+    r2AccessKeyId.value = '';
+    r2SecretAccessKey.value = '';
+    audio.sfx.playCorrect(1);
+    statusMsg.value = { type: 'ok', text: 'Global AI & Storage settings saved!' };
+  } catch (err) {
+    audio.sfx.playWrong();
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : 'Save failed' };
+  } finally {
+    savingAi.value = false;
+  }
+}
+
+async function runGeminiTest() {
+  testingGemini.value = true;
+  statusMsg.value = null;
+  try {
+    const res = await settingsStore.testGemini(geminiKeyInput.value.trim(), activeTextModelId.value);
+    audio.sfx.playCorrect(2);
+    statusMsg.value = { type: 'ok', text: `Gemini (${res.model}): "${res.reply}"` };
+  } catch (err) {
+    audio.sfx.playWrong();
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : 'Gemini test failed' };
+  } finally {
+    testingGemini.value = false;
+  }
+}
+
+async function runR2Test() {
+  testingR2.value = true;
+  statusMsg.value = null;
+  try {
+    const res = await settingsStore.testR2({
+      r2_account_id: r2AccountId.value.trim(),
+      r2_bucket_name: r2BucketName.value.trim(),
+      r2_access_key_id: r2AccessKeyId.value.trim() || undefined,
+      r2_secret_access_key: r2SecretAccessKey.value.trim() || undefined,
+    });
+    audio.sfx.playCorrect(2);
+    statusMsg.value = { type: 'ok', text: res.message };
+  } catch (err) {
+    audio.sfx.playWrong();
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : 'R2 test failed' };
+  } finally {
+    testingR2.value = false;
+  }
+}
+
+async function createModel() {
+  if (!newModelId.value.trim() || !newDisplayName.value.trim()) return;
+  statusMsg.value = null;
+  try {
+    await settingsStore.addModel({
+      model_id: newModelId.value.trim(),
+      display_name: newDisplayName.value.trim(),
+      model_type: newModelType.value,
+      notes: newModelNotes.value.trim(),
+    });
+    audio.sfx.playCorrect(1);
+    newModelId.value = '';
+    newDisplayName.value = '';
+    newModelNotes.value = '';
+  } catch (err) {
+    audio.sfx.playWrong();
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : 'Could not add model' };
+  }
+}
+
+function startEdit(m: AiModel) {
+  editingId.value = m.id;
+  editDisplayName.value = m.display_name;
+  editNotes.value = m.notes;
+}
+
+async function saveEdit(id: string) {
+  await settingsStore.updateModel(id, {
+    display_name: editDisplayName.value.trim(),
+    notes: editNotes.value.trim(),
+  });
+  editingId.value = null;
+  audio.sfx.playSelect();
+}
+
+async function removeModel(id: string) {
+  statusMsg.value = null;
+  try {
+    await settingsStore.deleteModel(id);
+    audio.sfx.playClick();
+  } catch (err) {
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : 'Delete failed' };
+  }
+}
+
+async function fetchLiveModels() {
+  discovering.value = true;
+  statusMsg.value = null;
+  try {
+    discovered.value = await settingsStore.discoverModels();
+    audio.sfx.playSelect();
+  } catch (err) {
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : 'Discovery failed' };
+  } finally {
+    discovering.value = false;
+  }
+}
+
+async function quickRegisterDiscovered(d: DiscoveredModel) {
+  await settingsStore.addModel({
+    model_id: d.model_id,
+    display_name: d.display_name,
+    model_type: d.suggested_type,
+    notes: d.description.slice(0, 120),
+  });
+  d.already_registered = true;
+  audio.sfx.playCorrect(1);
+}
+
+async function savePersonalPrefs() {
+  const updated = await apiRequest<UserProfile>('/auth/me/preferences', {
+    method: 'PATCH',
+    body: JSON.stringify({
+      display_name: displayName.value.trim(),
+      daily_xp_goal: dailyXpGoal.value,
+      sound_enabled: audio.enabled,
+      sound_volume: audio.volume,
+    }),
+  });
+  auth.user = updated;
+  audio.syncFromUser(updated.sound_enabled, updated.sound_volume);
+  audio.sfx.playCorrect(1);
+  statusMsg.value = { type: 'ok', text: 'Personal preferences saved!' };
+}
+</script>
+
+<template>
+  <div class="max-w-4xl mx-auto px-4 py-5 sm:py-8 space-y-6 sm:space-y-8">
+    <div>
+      <h1 class="font-display text-3xl font-bold">Settings</h1>
+      <p class="text-sm font-semibold text-gray-500">
+        Configure Gemini AI models, selective image generation, Cloudflare R2 storage, and sound effects.
+      </p>
+    </div>
+
+    <div
+      v-if="statusMsg"
+      class="p-4 rounded-2xl border-2 flex items-center gap-2.5 text-sm font-bold"
+      :class="
+        statusMsg.type === 'ok'
+          ? 'bg-green-50 border-[#58CC02] text-[#2D6A00]'
+          : 'bg-rose-50 border-[#FF4B4B] text-rose-700'
+      "
+    >
+      <CheckCircle2 v-if="statusMsg.type === 'ok'" class="w-5 h-5 shrink-0" />
+      <AlertCircle v-else class="w-5 h-5 shrink-0" />
+      <span>{{ statusMsg.text }}</span>
+    </div>
+
+    <!-- Personal Preferences -->
+    <section class="card-chunky p-4 sm:p-6 space-y-5">
+      <div class="flex items-center gap-2 font-display text-xl font-bold">
+        <Volume2 class="w-5 h-5 text-[#58CC02]" />
+        Learner & Sound Preferences
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">Display Name</label>
+          <input
+            v-model="displayName"
+            type="text"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm outline-none focus:border-[#58CC02]"
+          />
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">Daily XP Goal</label>
+          <select
+            v-model.number="dailyXpGoal"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm bg-white outline-none focus:border-[#58CC02]"
+          >
+            <option :value="20">Casual (20 XP / day)</option>
+            <option :value="50">Regular (50 XP / day)</option>
+            <option :value="100">Serious (100 XP / day)</option>
+            <option :value="200">Insane (200 XP / day)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-gray-50 border border-gray-200">
+        <div class="flex items-center gap-3">
+          <button
+            type="button"
+            @click="audio.toggleMute()"
+            class="px-4 py-2 rounded-xl font-extrabold text-xs cursor-pointer"
+            :class="audio.enabled ? 'bg-[#58CC02] text-white' : 'bg-gray-200 text-gray-600'"
+          >
+            {{ audio.enabled ? 'SFX ON' : 'SFX MUTED' }}
+          </button>
+          <span class="text-sm font-bold text-gray-700">Game Sound Effects</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            :value="audio.volume"
+            @input="(e) => audio.updateSettings(audio.enabled, Number((e.target as HTMLInputElement).value), false)"
+            class="accent-[#58CC02] w-32 flex-1 sm:flex-initial"
+          />
+          <button
+            type="button"
+            @click="audio.sfx.playLevelComplete()"
+            class="btn-3d btn-white px-3 py-1.5 text-xs shrink-0"
+          >
+            Test SFX
+          </button>
+        </div>
+      </div>
+
+      <div class="flex justify-end">
+        <button @click="savePersonalPrefs" class="btn-3d btn-green px-5 py-2.5 text-xs">
+          Save Preferences
+        </button>
+      </div>
+    </section>
+
+    <!-- Admin User Access & AI Approvals -->
+    <section v-if="isAdmin" class="card-chunky p-6 space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 font-display text-xl font-bold">
+            <Users class="w-5 h-5 text-[#1CB0F6]" />
+            User Access & AI Approvals
+            <span
+              v-if="pendingUsersCount > 0"
+              class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold"
+            >
+              {{ pendingUsersCount }} pending
+            </span>
+          </div>
+          <p class="text-xs font-bold text-gray-500 mt-0.5">
+            Newly registered users can play shared topics right away. Approve users here to enable topic generation and Sprout AI chat.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          :disabled="loadingUsers"
+          @click="fetchAdminUsers"
+          class="btn-3d btn-white px-4 py-2 text-xs shrink-0"
+        >
+          <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingUsers }" />
+          {{ loadingUsers ? 'Refreshing...' : 'Refresh' }}
+        </button>
+      </div>
+
+      <div v-if="loadingUsers && adminUsers.length === 0" class="space-y-2">
+        <div v-for="n in 3" :key="n" class="h-16 rounded-2xl bg-gray-100 animate-pulse" />
+      </div>
+
+      <div v-else-if="adminUsers.length === 0" class="text-sm font-bold text-gray-500 py-4 text-center">
+        No registered users found.
+      </div>
+
+      <div v-else class="space-y-2">
+        <div
+          v-for="u in adminUsers"
+          :key="u.id"
+          class="p-3.5 rounded-2xl border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          :class="!u.is_admin && !u.ai_approved ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100 bg-white'"
+        >
+          <div class="space-y-0.5 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-extrabold text-sm text-[#3C3C3C]">{{ u.display_name }}</span>
+              <code class="text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-700">@{{ u.username }}</code>
+              <span
+                v-if="u.is_admin"
+                class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-purple-100 text-purple-700"
+              >
+                <ShieldCheck class="w-3 h-3" />
+                Admin
+              </span>
+              <span
+                v-else-if="u.ai_approved"
+                class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-green-100 text-[#2D6A00]"
+              >
+                <CheckCircle2 class="w-3 h-3" />
+                AI Approved
+              </span>
+              <span
+                v-else
+                class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800"
+              >
+                <Clock class="w-3 h-3" />
+                Pending Approval
+              </span>
+            </div>
+            <div class="text-xs font-semibold text-gray-500 truncate">
+              {{ u.email }} • {{ u.topics_created }} topic{{ u.topics_created === 1 ? '' : 's' }} created • {{ u.total_xp }} XP
+            </div>
+          </div>
+
+          <div class="shrink-0">
+            <span v-if="u.is_admin" class="text-xs font-extrabold text-gray-400">
+              Always enabled
+            </span>
+            <button
+              v-else-if="!u.ai_approved"
+              type="button"
+              :disabled="updatingUserId === u.id"
+              @click="setUserApproval(u, true)"
+              class="btn-3d btn-green px-4 py-2 text-xs"
+            >
+              {{ updatingUserId === u.id ? 'Approving...' : 'Approve' }}
+            </button>
+            <button
+              v-else
+              type="button"
+              :disabled="updatingUserId === u.id"
+              @click="setUserApproval(u, false)"
+              class="btn-3d btn-white px-4 py-2 text-xs"
+            >
+              {{ updatingUserId === u.id ? 'Updating...' : 'Revoke' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Global AI & Storage Config (Admin editable, read-only info for standard users) -->
+    <section class="card-chunky p-4 sm:p-6 space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div class="flex items-center gap-2 font-display text-xl font-bold">
+          <KeyRound class="w-5 h-5 text-[#1CB0F6] shrink-0" />
+          Global Gemini AI & Image Storage
+        </div>
+        <span
+          v-if="!isAdmin"
+          class="text-xs font-extrabold px-3 py-1 rounded-full bg-gray-100 text-gray-500 self-start sm:self-auto"
+        >
+          Admin-managed (Read Only)
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="md:col-span-2 space-y-1.5">
+          <label class="block text-xs font-extrabold uppercase text-gray-500">
+            Gemini API Key
+            <span v-if="settingsStore.settings?.gemini_api_key_hint" class="text-sky-600 ml-2">
+              (Saved: {{ settingsStore.settings.gemini_api_key_hint }})
+            </span>
+            <span v-else-if="settingsStore.settings?.using_env_gemini_fallback" class="text-amber-600 ml-2">
+              (Using .env GEMINI_API_KEY fallback)
+            </span>
+          </label>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input
+              v-model="geminiKeyInput"
+              type="password"
+              :disabled="!isAdmin"
+              :placeholder="settingsStore.settings?.has_gemini_api_key ? 'Enter new key to replace saved key...' : 'AIza...'"
+              class="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm outline-none focus:border-[#1CB0F6] disabled:bg-gray-50"
+            />
+            <button
+              v-if="isAdmin"
+              type="button"
+              :disabled="testingGemini"
+              @click="runGeminiTest"
+              class="btn-3d btn-white px-4 py-2.5 text-xs shrink-0"
+            >
+              {{ testingGemini ? 'Testing...' : 'Test Key' }}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+            Active Text Generation Model
+          </label>
+          <select
+            v-model="activeTextModelId"
+            :disabled="!isAdmin"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm bg-white disabled:bg-gray-50"
+          >
+            <option v-for="m in textModels" :key="m.id" :value="m.model_id">
+              {{ m.display_name }} ({{ m.model_id }})
+            </option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+            Active Image Generation Model
+          </label>
+          <select
+            v-model="activeImageModelId"
+            :disabled="!isAdmin"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E5E5E5] font-bold text-sm bg-white disabled:bg-gray-50"
+          >
+            <option v-for="m in imageModels" :key="m.id" :value="m.model_id">
+              {{ m.display_name }} ({{ m.model_id }})
+            </option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+            Selective Level Images (Token Saver)
+          </label>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              :disabled="!isAdmin"
+              @click="imageMode = 'auto'"
+              class="py-2 rounded-xl border-2 font-extrabold text-xs cursor-pointer"
+              :class="imageMode === 'auto' ? 'border-[#58CC02] bg-green-50 text-[#46A302]' : 'border-[#E5E5E5] text-gray-500'"
+            >
+              Smart Auto
+            </button>
+            <button
+              type="button"
+              :disabled="!isAdmin"
+              @click="imageMode = 'off'"
+              class="py-2 rounded-xl border-2 font-extrabold text-xs cursor-pointer"
+              :class="imageMode === 'off' ? 'border-[#FF4B4B] bg-rose-50 text-rose-700' : 'border-[#E5E5E5] text-gray-500'"
+            >
+              Off (0 Tokens)
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+            Max Images Per Unit ({{ maxImagesPerUnit }})
+          </label>
+          <input
+            v-model.number="maxImagesPerUnit"
+            type="range"
+            min="0"
+            max="3"
+            :disabled="!isAdmin || imageMode === 'off'"
+            class="w-full accent-[#58CC02]"
+          />
+          <div class="flex justify-between text-[11px] font-bold text-gray-400">
+            <span>0</span><span>1</span><span>2 (recommended)</span><span>3</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Image Storage Provider (Local vs Cloudflare R2) -->
+      <div class="pt-4 border-t-2 border-gray-100 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="font-display text-lg font-bold flex items-center gap-2">
+            <Cloud class="w-5 h-5 text-orange-500 shrink-0" />
+            Generated Image Storage
+          </div>
+          <div class="flex gap-2">
+            <button
+              type="button"
+              :disabled="!isAdmin"
+              @click="storageProvider = 'local'"
+              class="px-3 py-1.5 rounded-xl border-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              :class="storageProvider === 'local' ? 'border-[#58CC02] bg-green-50 text-[#46A302]' : 'border-[#E5E5E5] text-gray-500'"
+            >
+              <HardDrive class="w-3.5 h-3.5" />
+              Local Disk
+            </button>
+            <button
+              type="button"
+              :disabled="!isAdmin"
+              @click="storageProvider = 'r2'"
+              class="px-3 py-1.5 rounded-xl border-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              :class="storageProvider === 'r2' ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-[#E5E5E5] text-gray-500'"
+            >
+              <Cloud class="w-3.5 h-3.5" />
+              Cloudflare R2
+            </button>
+          </div>
+        </div>
+
+        <div v-if="storageProvider === 'r2'" class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-orange-50/50 border-2 border-orange-200">
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">R2 Account ID</label>
+            <input
+              v-model="r2AccountId"
+              :disabled="!isAdmin"
+              type="text"
+              placeholder="e.g. 8a1b2c3d..."
+              class="w-full px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-orange-400"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">Bucket Name</label>
+            <input
+              v-model="r2BucketName"
+              :disabled="!isAdmin"
+              type="text"
+              placeholder="brainsprout-images"
+              class="w-full px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-orange-400"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+              Access Key ID
+              <span v-if="settingsStore.settings?.r2_access_key_id_hint" class="text-orange-700">
+                ({{ settingsStore.settings.r2_access_key_id_hint }})
+              </span>
+            </label>
+            <input
+              v-model="r2AccessKeyId"
+              :disabled="!isAdmin"
+              type="password"
+              placeholder="Leave blank to keep saved"
+              class="w-full px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-orange-400"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+              Secret Access Key
+              <span v-if="settingsStore.settings?.r2_secret_access_key_hint" class="text-orange-700">
+                ({{ settingsStore.settings.r2_secret_access_key_hint }})
+              </span>
+            </label>
+            <input
+              v-model="r2SecretAccessKey"
+              :disabled="!isAdmin"
+              type="password"
+              placeholder="Leave blank to keep saved"
+              class="w-full px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-orange-400"
+            />
+          </div>
+          <div class="sm:col-span-2 flex flex-col sm:flex-row gap-2 items-end">
+            <div class="flex-1 w-full">
+              <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+                Public Base URL (Optional — leave empty to proxy private bucket through backend)
+              </label>
+              <input
+                v-model="r2PublicBaseUrl"
+                :disabled="!isAdmin"
+                type="url"
+                placeholder="https://pub-xxx.r2.dev"
+                class="w-full px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-orange-400"
+              />
+            </div>
+            <button
+              v-if="isAdmin"
+              type="button"
+              :disabled="testingR2"
+              @click="runR2Test"
+              class="btn-3d btn-white px-4 py-2 text-xs shrink-0"
+            >
+              {{ testingR2 ? 'Testing R2...' : 'Test R2 Connection' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="isAdmin" class="flex justify-end">
+        <button :disabled="savingAi" @click="saveAiAndStorageSettings" class="btn-3d btn-blue px-6 py-3 text-xs">
+          {{ savingAi ? 'Saving...' : 'Save Global AI & Storage Settings' }}
+        </button>
+      </div>
+    </section>
+
+    <!-- Model Manager -->
+    <section class="card-chunky p-4 sm:p-6 space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 font-display text-xl font-bold">
+            <Sparkles class="w-5 h-5 text-[#CE82FF]" />
+            Gemini Model Manager
+          </div>
+          <p class="text-xs font-bold text-gray-500">
+            Add, edit, or discover new text & image models without redeploying BrainSprout.
+          </p>
+        </div>
+
+        <button
+          v-if="isAdmin"
+          type="button"
+          :disabled="discovering"
+          @click="fetchLiveModels"
+          class="btn-3d btn-purple px-4 py-2 text-xs shrink-0"
+        >
+          <Search class="w-3.5 h-3.5" />
+          {{ discovering ? 'Fetching...' : 'Discover from Gemini API' }}
+        </button>
+      </div>
+
+      <!-- Discovered models drawer -->
+      <div v-if="discovered.length > 0" class="p-4 rounded-2xl bg-purple-50 border border-purple-200 space-y-2 max-h-60 overflow-y-auto">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold uppercase text-purple-800">
+            Available Gemini API Models ({{ discovered.length }})
+          </span>
+          <button @click="discovered = []" class="text-xs font-bold text-purple-600 cursor-pointer">Close</button>
+        </div>
+        <div
+          v-for="d in discovered"
+          :key="d.model_id"
+          class="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-white border border-purple-100 text-xs"
+        >
+          <div class="min-w-0">
+            <div class="font-extrabold truncate">{{ d.display_name }} <code class="text-purple-700">{{ d.model_id }}</code></div>
+            <div class="text-gray-500 truncate">{{ d.suggested_type }} • {{ d.description }}</div>
+          </div>
+          <button
+            v-if="!d.already_registered"
+            @click="quickRegisterDiscovered(d)"
+            class="btn-3d btn-green px-3 py-1 text-[11px] shrink-0"
+          >
+            Add
+          </button>
+          <span v-else class="text-[11px] font-extrabold text-gray-400 shrink-0">Added</span>
+        </div>
+      </div>
+
+      <!-- Add Custom Model Form -->
+      <form v-if="isAdmin" @submit.prevent="createModel" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 p-4 rounded-2xl bg-gray-50 border border-gray-200">
+        <input
+          v-model="newModelId"
+          type="text"
+          placeholder="Model ID (e.g. gemini-nano-banana-2.1)"
+          required
+          class="sm:col-span-4 px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-[#CE82FF]"
+        />
+        <input
+          v-model="newDisplayName"
+          type="text"
+          placeholder="Display Name"
+          required
+          class="sm:col-span-3 px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-[#CE82FF]"
+        />
+        <select
+          v-model="newModelType"
+          class="sm:col-span-2 px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs"
+        >
+          <option value="text">Text</option>
+          <option value="image">Image</option>
+        </select>
+        <input
+          v-model="newModelNotes"
+          type="text"
+          placeholder="Notes"
+          class="sm:col-span-2 px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none"
+        />
+        <button type="submit" class="sm:col-span-1 btn-3d btn-green py-2 text-xs">
+          <Plus class="w-4 h-4" />
+        </button>
+      </form>
+
+      <!-- Registered Models List -->
+      <div class="space-y-2">
+        <div
+          v-for="m in settingsStore.models"
+          :key="m.id"
+          class="p-3.5 rounded-2xl border-2 border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div class="space-y-0.5 flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span
+                class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full"
+                :class="m.model_type === 'image' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'"
+              >
+                {{ m.model_type }}
+              </span>
+              <input
+                v-if="editingId === m.id"
+                v-model="editDisplayName"
+                class="px-2 py-1 rounded border text-xs font-bold"
+              />
+              <span v-else class="font-extrabold text-sm">{{ m.display_name }}</span>
+              <code class="text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-700 break-all">{{ m.model_id }}</code>
+            </div>
+            <input
+              v-if="editingId === m.id"
+              v-model="editNotes"
+              class="w-full px-2 py-1 rounded border text-xs mt-1"
+            />
+            <p v-else class="text-xs font-semibold text-gray-500">{{ m.notes }}</p>
+          </div>
+
+          <div v-if="isAdmin" class="flex items-center gap-1.5 shrink-0">
+            <template v-if="editingId === m.id">
+              <button @click="saveEdit(m.id)" class="p-2 rounded-xl bg-green-50 text-[#46A302] cursor-pointer">
+                <Check class="w-4 h-4" />
+              </button>
+              <button @click="editingId = null" class="p-2 rounded-xl bg-gray-100 text-gray-500 cursor-pointer">
+                <X class="w-4 h-4" />
+              </button>
+            </template>
+            <template v-else>
+              <button @click="startEdit(m)" class="p-2 rounded-xl hover:bg-gray-100 text-gray-400 cursor-pointer">
+                <Pencil class="w-4 h-4" />
+              </button>
+              <button @click="removeModel(m.id)" class="p-2 rounded-xl hover:bg-rose-50 text-gray-400 hover:text-rose-600 cursor-pointer">
+                <Trash2 class="w-4 h-4" />
+              </button>
+            </template>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
