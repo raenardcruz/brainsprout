@@ -212,15 +212,19 @@ pub struct Stage2UnitResponse {
 /// Strips accidental ```json ... ``` markdown fences around LLM output.
 pub fn strip_json_fences(raw: &str) -> String {
     let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("```json") {
-        if let Some(inner) = rest.trim_start().strip_suffix("```") {
-            return inner.trim().to_string();
-        }
-    }
-    if let Some(rest) = trimmed.strip_prefix("```") {
-        if let Some(inner) = rest.trim_start().strip_suffix("```") {
-            return inner.trim().to_string();
-        }
+    if let Some(after_ticks) = trimmed.strip_prefix("```") {
+        let body = if let Some(newline_idx) = after_ticks.find('\n') {
+            let lang = after_ticks[..newline_idx].trim();
+            if lang.is_empty() || lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                &after_ticks[newline_idx + 1..]
+            } else {
+                after_ticks
+            }
+        } else {
+            after_ticks
+        };
+        let without_end = body.trim().strip_suffix("```").unwrap_or(body);
+        return without_end.trim().to_string();
     }
     trimmed.to_string()
 }
@@ -387,5 +391,12 @@ mod tests {
         assert_eq!(parsed.concept_cards[0].body, "Uses content instead of body");
         assert_eq!(parsed.concept_cards[0].key_takeaway, "Still parses cleanly");
         assert_eq!(parsed.concept_cards[1].body, "Uses description instead of body");
+    }
+
+    #[test]
+    fn strip_fences_handles_uppercase_and_unclosed_fences() {
+        assert_eq!(strip_json_fences("```JSON\n{\"ok\": true}\n```"), "{\"ok\": true}");
+        assert_eq!(strip_json_fences("```json\n{\"ok\": true}"), "{\"ok\": true}");
+        assert_eq!(strip_json_fences("```\n{\"ok\": true}"), "{\"ok\": true}");
     }
 }

@@ -30,10 +30,15 @@ export async function apiRequest<T>(
       data = JSON.parse(text);
     } catch {
       const isHtml = text.trimStart().startsWith('<');
+      let errText = text;
+      if (isHtml) {
+        errText =
+          resp.status === 504 || resp.status === 524
+            ? `Request timed out (HTTP ${resp.status}). The AI took too long to respond — please try again.`
+            : `Server unavailable (HTTP ${resp.status}). Please check that the backend is running.`;
+      }
       data = {
-        error: isHtml
-          ? `Server unavailable (HTTP ${resp.status}). Please check that the backend is running.`
-          : text,
+        error: errText,
       };
     }
   }

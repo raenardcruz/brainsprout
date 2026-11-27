@@ -41,7 +41,10 @@ impl IntoResponse for AppError {
             AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.clone()),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
-            AppError::ExternalApi(msg) => (StatusCode::BAD_GATEWAY, msg.clone()),
+            AppError::ExternalApi(msg) => {
+                tracing::warn!("External API error: {}", msg);
+                (StatusCode::FAILED_DEPENDENCY, msg.clone())
+            }
             AppError::Database(err) => {
                 tracing::error!("Database error: {:?}", err);
                 (
@@ -56,5 +59,20 @@ impl IntoResponse for AppError {
         };
 
         (status, Json(json!({ "error": message }))).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+
+    #[tokio::test]
+    async fn external_api_error_returns_424_json() {
+        let resp = AppError::ExternalApi("test msg".to_string()).into_response();
+        assert_eq!(resp.status(), StatusCode::FAILED_DEPENDENCY);
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed, json!({ "error": "test msg" }));
     }
 }

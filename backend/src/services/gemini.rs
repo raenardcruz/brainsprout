@@ -61,6 +61,8 @@ struct GeminiErrorBody {
 #[derive(Debug, Deserialize)]
 struct GeminiCandidate {
     content: Option<GeminiContent>,
+    #[serde(alias = "finishReason", alias = "finish_reason")]
+    finish_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +73,8 @@ struct GeminiContent {
 #[derive(Debug, Deserialize)]
 struct GeminiPart {
     text: Option<String>,
+    #[serde(default)]
+    thought: Option<bool>,
     #[serde(alias = "inlineData", alias = "inline_data")]
     inline_data: Option<GeminiInlineData>,
 }
@@ -88,19 +92,76 @@ pub struct ChatTurn {
     pub text: String,
 }
 
-async fn call_gemini_text_raw(
+#[derive(Clone, Copy, Debug)]
+struct TextGenerationOptions {
+    json_mode: bool,
+    temperature: f32,
+    desired_max_output_tokens: u32,
+}
+
+#[derive(Clone, Debug)]
+struct GeminiTextOutput {
+    text: String,
+    finish_reason: Option<String>,
+}
+
+fn model_max_output_tokens_cap(model_id: &str) -> u32 {
+    let lower = model_id.trim().to_ascii_lowercase();
+    if lower.starts_with("gemini-2.5")
+        || lower.starts_with("gemini-3")
+        || lower.starts_with("gemini-4")
+        || lower.ends_with("-latest")
+        || lower.contains("thinking")
+    {
+        65536
+    } else {
+        8192
+    }
+}
+
+fn effective_max_output_tokens(model_id: &str, desired: u32) -> u32 {
+    desired.min(model_max_output_tokens_cap(model_id))
+}
+
+fn extract_candidate_text_and_reason(
+    payload: GeminiCandidateResponse,
+    json_mode: bool,
+) -> (String, Option<String>) {
+    let Some(candidate) = payload.candidates.and_then(|c| c.into_iter().next()) else {
+        return (String::new(), None);
+    };
+    let finish_reason = candidate.finish_reason;
+    let parts = candidate
+        .content
+        .and_then(|c| c.parts)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.thought != Some(true))
+        .filter_map(|p| p.text)
+        .collect::<Vec<_>>();
+
+    let joined = if json_mode {
+        parts.join("")
+    } else {
+        parts.join("\n")
+    };
+
+    (joined.trim().to_string(), finish_reason)
+}
+
+async fn call_gemini_text_raw_with_options(
     http: &reqwest::Client,
     api_key: &str,
     model_id: &str,
     system_prompt: &str,
     user_prompt: &str,
-    json_mode: bool,
-) -> Result<String, AppError> {
+    opts: TextGenerationOptions,
+) -> Result<GeminiTextOutput, AppError> {
     let turns = [ChatTurn {
         role: "user".to_string(),
         text: user_prompt.to_string(),
     }];
-    chat_text(http, api_key, model_id, system_prompt, &turns, json_mode).await
+    chat_text_with_options(http, api_key, model_id, system_prompt, &turns, opts).await
 }
 
 pub async fn chat_text(
@@ -111,6 +172,24 @@ pub async fn chat_text(
     turns: &[ChatTurn],
     json_mode: bool,
 ) -> Result<String, AppError> {
+    let opts = TextGenerationOptions {
+        json_mode,
+        temperature: if json_mode { 0.65 } else { 0.6 },
+        desired_max_output_tokens: if json_mode { 8192 } else { 4096 },
+    };
+    let output =
+        chat_text_with_options(http, api_key, model_id, system_prompt, turns, opts).await?;
+    Ok(output.text)
+}
+
+async fn chat_text_with_options(
+    http: &reqwest::Client,
+    api_key: &str,
+    model_id: &str,
+    system_prompt: &str,
+    turns: &[ChatTurn],
+    opts: TextGenerationOptions,
+) -> Result<GeminiTextOutput, AppError> {
     if turns.is_empty() {
         return Err(AppError::BadRequest(
             "At least one chat message is required".to_string(),
@@ -121,11 +200,12 @@ pub async fn chat_text(
         "https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
     );
 
+    let max_output_tokens = effective_max_output_tokens(model_id, opts.desired_max_output_tokens);
     let mut generation_config = json!({
-        "temperature": if json_mode { 0.65 } else { 0.6 },
-        "maxOutputTokens": 2048
+        "temperature": opts.temperature,
+        "maxOutputTokens": max_output_tokens
     });
-    if json_mode {
+    if opts.json_mode {
         generation_config["responseMimeType"] = json!("application/json");
     }
 
@@ -156,10 +236,17 @@ pub async fn chat_text(
         .map_err(|e| AppError::ExternalApi(format!("Failed to connect to Gemini: {e}")))?;
 
     let status = resp.status();
-    let payload: GeminiCandidateResponse = resp
-        .json()
+    let resp_text = resp
+        .text()
         .await
-        .map_err(|e| AppError::ExternalApi(format!("Invalid Gemini response payload: {e}")))?;
+        .map_err(|e| AppError::ExternalApi(format!("Failed reading Gemini response: {e}")))?;
+
+    let payload: GeminiCandidateResponse = serde_json::from_str(&resp_text).map_err(|e| {
+        let snippet: String = resp_text.chars().take(240).collect();
+        AppError::ExternalApi(format!(
+            "Invalid Gemini response payload (HTTP {status}): {e} — {snippet}"
+        ))
+    })?;
 
     if !status.is_success() {
         let msg = payload
@@ -171,24 +258,22 @@ pub async fn chat_text(
         )));
     }
 
-    let text = payload
-        .candidates
-        .and_then(|mut c| c.pop())
-        .and_then(|c| c.content)
-        .and_then(|c| c.parts)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|p| p.text)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let (text, finish_reason) = extract_candidate_text_and_reason(payload, opts.json_mode);
 
-    if text.trim().is_empty() {
-        return Err(AppError::ExternalApi(
-            "Gemini returned an empty text response".to_string(),
-        ));
+    if text.is_empty() {
+        let reason_suffix = finish_reason
+            .as_deref()
+            .map(|r| format!(" (finishReason: {r})"))
+            .unwrap_or_default();
+        return Err(AppError::ExternalApi(format!(
+            "Gemini returned an empty text response{reason_suffix}"
+        )));
     }
 
-    Ok(text.trim().to_string())
+    Ok(GeminiTextOutput {
+        text,
+        finish_reason,
+    })
 }
 
 pub async fn chat_json<T: DeserializeOwned>(
@@ -198,33 +283,59 @@ pub async fn chat_json<T: DeserializeOwned>(
     system_prompt: &str,
     turns: &[ChatTurn],
 ) -> Result<T, AppError> {
-    let raw = chat_text(http, api_key, model_id, system_prompt, turns, true).await?;
-    let cleaned = strip_json_fences(&raw);
+    let initial_opts = TextGenerationOptions {
+        json_mode: true,
+        temperature: 0.65,
+        desired_max_output_tokens: 8192,
+    };
+    let output =
+        chat_text_with_options(http, api_key, model_id, system_prompt, turns, initial_opts).await?;
+    let cleaned = strip_json_fences(&output.text);
 
     match serde_json::from_str::<T>(&cleaned) {
         Ok(parsed) => Ok(parsed),
         Err(first_err) => {
-            tracing::warn!("Gemini A2UI JSON parse failed, attempting 1-shot repair: {first_err}");
+            tracing::warn!(
+                model = %model_id,
+                finish_reason = ?output.finish_reason,
+                chars = cleaned.len(),
+                "Gemini A2UI JSON parse failed, attempting 1-shot repair: {first_err}"
+            );
             let last_question = turns
                 .last()
                 .map(|t| t.text.as_str())
                 .unwrap_or("Clarify the topic");
-            let repair_prompt = format!(
-                "The previous output had a JSON syntax/schema error ({first_err}). Fix it to strictly match the requested A2UI JSON schema and return ONLY valid JSON with zero markdown fences.\n\nLearner request:\n{last_question}\n\nMalformed JSON to fix:\n{cleaned}"
-            );
-            let repaired_raw = call_gemini_text_raw(
+            let repair_prompt = if output.finish_reason.as_deref() == Some("MAX_TOKENS") {
+                format!(
+                    "The previous A2UI JSON output was truncated because it hit the output token limit. Regenerate the COMPLETE valid JSON matching the requested A2UI schema, keeping component text concise so it finishes cleanly with zero markdown fences.\n\nLearner request:\n{last_question}"
+                )
+            } else {
+                format!(
+                    "The previous output had a JSON syntax/schema error ({first_err}). Fix it to strictly match the requested A2UI JSON schema and return ONLY valid JSON with zero markdown fences.\n\nLearner request:\n{last_question}\n\nMalformed JSON to fix:\n{cleaned}"
+                )
+            };
+            let repair_opts = TextGenerationOptions {
+                json_mode: true,
+                temperature: 0.2,
+                desired_max_output_tokens: 8192,
+            };
+            let repaired = call_gemini_text_raw_with_options(
                 http,
                 api_key,
                 model_id,
-                "You fix malformed JSON to strictly match the requested schema. Output JSON only.",
+                system_prompt,
                 &repair_prompt,
-                true,
+                repair_opts,
             )
             .await?;
-            let repaired_clean = strip_json_fences(&repaired_raw);
+            let repaired_clean = strip_json_fences(&repaired.text);
             serde_json::from_str::<T>(&repaired_clean).map_err(|e| {
+                let reason_suffix = match repaired.finish_reason.as_deref() {
+                    Some("MAX_TOKENS") => " (finishReason: MAX_TOKENS)".to_string(),
+                    _ => String::new(),
+                };
                 AppError::ExternalApi(format!(
-                    "AI generated invalid A2UI JSON even after repair: {e}"
+                    "AI generated invalid A2UI JSON even after repair: {e}{reason_suffix}"
                 ))
             })
         }
@@ -238,29 +349,62 @@ pub async fn generate_json<T: DeserializeOwned>(
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<T, AppError> {
-    let raw = call_gemini_text_raw(http, api_key, model_id, system_prompt, user_prompt, true).await?;
-    let cleaned = strip_json_fences(&raw);
+    let initial_opts = TextGenerationOptions {
+        json_mode: true,
+        temperature: 0.65,
+        desired_max_output_tokens: 32768,
+    };
+    let output = call_gemini_text_raw_with_options(
+        http,
+        api_key,
+        model_id,
+        system_prompt,
+        user_prompt,
+        initial_opts,
+    )
+    .await?;
+    let cleaned = strip_json_fences(&output.text);
 
     match serde_json::from_str::<T>(&cleaned) {
         Ok(parsed) => Ok(parsed),
         Err(first_err) => {
-            tracing::warn!("Gemini JSON parse failed, attempting 1-shot repair: {first_err}");
-            let repair_prompt = format!(
-                "The previous output had a JSON syntax/schema error ({first_err}). Fix it to strictly match the schema in the original request below and return ONLY valid JSON with zero markdown fences.\n\nOriginal request:\n{user_prompt}\n\nMalformed JSON to fix:\n{cleaned}"
+            tracing::warn!(
+                model = %model_id,
+                finish_reason = ?output.finish_reason,
+                chars = cleaned.len(),
+                "Gemini JSON parse failed, attempting 1-shot repair: {first_err}"
             );
-            let repaired_raw = call_gemini_text_raw(
+            let repair_prompt = if output.finish_reason.as_deref() == Some("MAX_TOKENS") {
+                format!(
+                    "The previous JSON output was truncated because it hit the output token limit. Regenerate the COMPLETE valid JSON matching the schema in the original request below, keeping concept card bodies, examples, explanations, and misconception notes concise (1-2 short sentences each) so the entire JSON completes without truncation and with zero markdown fences.\n\nOriginal request:\n{user_prompt}"
+                )
+            } else {
+                format!(
+                    "The previous output had a JSON syntax/schema error ({first_err}). Fix it to strictly match the schema in the original request below and return ONLY valid JSON with zero markdown fences.\n\nOriginal request:\n{user_prompt}\n\nMalformed JSON to fix:\n{cleaned}"
+                )
+            };
+            let repair_opts = TextGenerationOptions {
+                json_mode: true,
+                temperature: 0.2,
+                desired_max_output_tokens: 32768,
+            };
+            let repaired = call_gemini_text_raw_with_options(
                 http,
                 api_key,
                 model_id,
-                "You fix malformed JSON to strictly match the requested schema. Output JSON only.",
+                system_prompt,
                 &repair_prompt,
-                true,
+                repair_opts,
             )
             .await?;
-            let repaired_clean = strip_json_fences(&repaired_raw);
+            let repaired_clean = strip_json_fences(&repaired.text);
             serde_json::from_str::<T>(&repaired_clean).map_err(|e| {
+                let reason_suffix = match repaired.finish_reason.as_deref() {
+                    Some("MAX_TOKENS") => " (finishReason: MAX_TOKENS)".to_string(),
+                    _ => String::new(),
+                };
                 AppError::ExternalApi(format!(
-                    "AI generated invalid JSON even after repair: {e}"
+                    "AI generated invalid JSON even after repair: {e}{reason_suffix}"
                 ))
             })
         }
@@ -384,16 +528,21 @@ pub async fn test_api_key(
     api_key: &str,
     model_id: &str,
 ) -> Result<String, AppError> {
-    let text = call_gemini_text_raw(
+    let opts = TextGenerationOptions {
+        json_mode: false,
+        temperature: 0.2,
+        desired_max_output_tokens: 1024,
+    };
+    let output = call_gemini_text_raw_with_options(
         http,
         api_key,
         model_id,
         "Reply briefly.",
         "Reply with exact words: BrainSprout connected!",
-        false,
+        opts,
     )
     .await?;
-    Ok(text.trim().to_string())
+    Ok(output.text)
 }
 
 #[derive(Debug, Deserialize)]
@@ -472,4 +621,41 @@ pub async fn discover_models(
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_max_output_tokens_respects_model_caps() {
+        assert_eq!(effective_max_output_tokens("gemini-2.5-flash", 32768), 32768);
+        assert_eq!(effective_max_output_tokens("gemini-2.5-pro", 32768), 32768);
+        assert_eq!(effective_max_output_tokens("gemini-3-flash-preview", 65536), 65536);
+        assert_eq!(effective_max_output_tokens("gemini-flash-latest", 32768), 32768);
+        assert_eq!(effective_max_output_tokens("gemini-2.0-flash", 32768), 8192);
+        assert_eq!(effective_max_output_tokens("gemini-1.5-pro", 32768), 8192);
+        assert_eq!(effective_max_output_tokens("gemma-3-27b-it", 32768), 8192);
+    }
+
+    #[test]
+    fn extract_candidate_text_filters_thoughts_and_joins_json_without_newlines() {
+        let payload: GeminiCandidateResponse = serde_json::from_value(json!({
+            "candidates": [{
+                "finishReason": "MAX_TOKENS",
+                "content": {
+                    "parts": [
+                        { "text": "internal reasoning", "thought": true },
+                        { "text": "{\"hello\":" },
+                        { "text": "\"world\"}" }
+                    ]
+                }
+            }]
+        }))
+        .unwrap();
+
+        let (text, reason) = extract_candidate_text_and_reason(payload, true);
+        assert_eq!(text, "{\"hello\":\"world\"}");
+        assert_eq!(reason.as_deref(), Some("MAX_TOKENS"));
+    }
 }
