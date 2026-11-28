@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem, FileText } from 'lucide-vue-next';
+import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem, FileText, Globe, Hash, Plus, X } from 'lucide-vue-next';
 import WindingPath from '../components/WindingPath.vue';
 import ShareTopicModal from '../components/ShareTopicModal.vue';
 import JsonInspectorModal from '../components/JsonInspectorModal.vue';
@@ -22,6 +22,10 @@ const auth = useAuthStore();
 const topicId = computed(() => route.params.id as string);
 const shareOpen = ref(false);
 const jsonOpen = ref(false);
+const editingTags = ref(false);
+const newTagInput = ref('');
+const savingTags = ref(false);
+const publishing = ref(false);
 let pollTimer: number | null = null;
 
 const hasPendingGeneration = computed(() => {
@@ -78,6 +82,51 @@ async function retryUnit(unitId: string) {
     pollTimer = window.setTimeout(loadAndSchedulePoll, 2500);
   }
 }
+
+async function togglePublish() {
+  const t = topicsStore.currentTopic;
+  if (!t || t.role !== 'owner' || publishing.value) return;
+  publishing.value = true;
+  try {
+    await topicsStore.publishTopic(t.id, !t.is_public);
+    audio.sfx.playCorrect(1);
+  } finally {
+    publishing.value = false;
+  }
+}
+
+async function addTopicTag() {
+  const t = topicsStore.currentTopic;
+  const clean = newTagInput.value.trim().replace(/^#+/, '').replace(/\s+/g, ' ').toLowerCase();
+  if (!t || !clean || clean.length > 32 || savingTags.value) return;
+  if (t.tags.includes(clean)) {
+    newTagInput.value = '';
+    return;
+  }
+  savingTags.value = true;
+  try {
+    await topicsStore.updateTopicTags(t.id, [...t.tags, clean]);
+    newTagInput.value = '';
+    audio.sfx.playSelect();
+  } finally {
+    savingTags.value = false;
+  }
+}
+
+async function removeTopicTag(tag: string) {
+  const t = topicsStore.currentTopic;
+  if (!t || savingTags.value) return;
+  savingTags.value = true;
+  try {
+    await topicsStore.updateTopicTags(
+      t.id,
+      t.tags.filter((x) => x !== tag),
+    );
+    audio.sfx.playClick();
+  } finally {
+    savingTags.value = false;
+  }
+}
 </script>
 
 <template>
@@ -113,6 +162,17 @@ async function retryUnit(unitId: string) {
             >
               <Code2 class="w-4 h-4" />
               Course JSON
+            </button>
+            <button
+              v-if="topicsStore.currentTopic.role === 'owner'"
+              :disabled="publishing"
+              @click="togglePublish"
+              class="btn-3d px-3 sm:px-3.5 py-2 text-xs"
+              :class="topicsStore.currentTopic.is_public ? 'btn-green' : 'btn-white'"
+              :title="topicsStore.currentTopic.is_public ? 'Published in Public Library (click to unpublish)' : 'Publish to Public Library'"
+            >
+              <Globe class="w-4 h-4" />
+              {{ topicsStore.currentTopic.is_public ? 'Published' : 'Publish' }}
             </button>
             <button
               v-if="topicsStore.currentTopic.role === 'owner'"
@@ -159,6 +219,66 @@ async function retryUnit(unitId: string) {
             <p class="text-sm font-semibold text-gray-600">
               {{ topicsStore.currentTopic.description }}
             </p>
+
+            <!-- Tags -->
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold uppercase tracking-wide text-gray-400">
+                  Tags
+                </span>
+                <button
+                  v-if="topicsStore.currentTopic.role === 'owner'"
+                  @click="editingTags = !editingTags; audio.sfx.playClick()"
+                  class="text-xs font-extrabold text-sky-600 hover:underline cursor-pointer"
+                >
+                  {{ editingTags ? 'Done' : 'Edit tags' }}
+                </button>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <span
+                  v-for="tag in topicsStore.currentTopic.tags"
+                  :key="tag"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-extrabold"
+                >
+                  <Hash class="w-3 h-3 text-slate-400" />
+                  {{ tag }}
+                  <button
+                    v-if="editingTags && topicsStore.currentTopic.role === 'owner'"
+                    :disabled="savingTags"
+                    @click="removeTopicTag(tag)"
+                    class="ml-0.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    title="Remove tag"
+                  >
+                    <X class="w-3 h-3" />
+                  </button>
+                </span>
+                <span
+                  v-if="!topicsStore.currentTopic.tags.length && !editingTags"
+                  class="text-xs font-semibold text-gray-400"
+                >
+                  No tags yet
+                </span>
+              </div>
+              <form
+                v-if="editingTags && topicsStore.currentTopic.role === 'owner'"
+                @submit.prevent="addTopicTag"
+                class="flex gap-1.5 pt-1"
+              >
+                <input
+                  v-model="newTagInput"
+                  type="text"
+                  placeholder="Add a tag..."
+                  class="flex-1 min-w-0 px-3 py-1.5 rounded-xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none text-xs font-bold"
+                />
+                <button
+                  type="submit"
+                  :disabled="savingTags"
+                  class="btn-3d btn-green px-2.5 py-1.5 text-xs shrink-0"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                </button>
+              </form>
+            </div>
 
             <div class="grid grid-cols-2 gap-3 pt-1">
               <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200">
@@ -228,6 +348,7 @@ async function retryUnit(unitId: string) {
       :open="shareOpen"
       :topic-id="topicId"
       :topic-title="topicsStore.currentTopic?.title || ''"
+      :is-public="topicsStore.currentTopic?.is_public"
       @close="shareOpen = false"
     />
 

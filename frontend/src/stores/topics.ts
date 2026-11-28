@@ -5,6 +5,7 @@ import type {
   ActivityMode,
   MistakeReviewItem,
   PendingShareInvite,
+  PublicLibraryResponse,
   TopicDetail,
   TopicDocumentUploadInput,
   TopicSummary,
@@ -39,6 +40,8 @@ export const useTopicsStore = defineStore('topics', () => {
     learning_goal: string;
     units_count: number;
     activity_mode?: ActivityMode;
+    tags?: string[];
+    is_public?: boolean;
     documents?: TopicDocumentUploadInput[];
   }) {
     const created = await apiRequest<{ id: string }>('/topics', {
@@ -47,6 +50,58 @@ export const useTopicsStore = defineStore('topics', () => {
     });
     await fetchHomeData();
     return created;
+  }
+
+  async function updateTopicTags(topicId: string, tags: string[]) {
+    const res = await apiRequest<{ tags: string[] }>(`/topics/${topicId}/tags`, {
+      method: 'PUT',
+      body: JSON.stringify({ tags }),
+    });
+    if (currentTopic.value?.id === topicId) {
+      currentTopic.value.tags = res.tags;
+    }
+    const item = topics.value.find((t) => t.id === topicId);
+    if (item) {
+      item.tags = res.tags;
+    }
+    return res.tags;
+  }
+
+  async function publishTopic(topicId: string, isPublic: boolean) {
+    const res = await apiRequest<{ is_public: boolean; published_at: string | null }>(
+      `/topics/${topicId}/publish`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ is_public: isPublic }),
+      },
+    );
+    if (currentTopic.value?.id === topicId) {
+      currentTopic.value.is_public = res.is_public;
+      currentTopic.value.published_at = res.published_at;
+    }
+    const item = topics.value.find((t) => t.id === topicId);
+    if (item) {
+      item.is_public = res.is_public;
+      item.published_at = res.published_at;
+    }
+    return res;
+  }
+
+  async function fetchPublicLibrary(params?: { q?: string; tag?: string; difficulty?: string }) {
+    const sp = new URLSearchParams();
+    if (params?.q?.trim()) sp.set('q', params.q.trim());
+    if (params?.tag?.trim()) sp.set('tag', params.tag.trim());
+    if (params?.difficulty && params.difficulty !== 'all') sp.set('difficulty', params.difficulty);
+    const qs = sp.toString();
+    return apiRequest<PublicLibraryResponse>(`/library${qs ? `?${qs}` : ''}`);
+  }
+
+  async function enrollFromLibrary(topicId: string) {
+    const res = await apiRequest<{ ok: boolean; topic_id: string }>(`/library/${topicId}/enroll`, {
+      method: 'POST',
+    });
+    await fetchHomeData();
+    return res;
   }
 
   async function fetchTopic(id: string) {
@@ -90,6 +145,10 @@ export const useTopicsStore = defineStore('topics', () => {
     loading,
     fetchHomeData,
     createTopic,
+    updateTopicTags,
+    publishTopic,
+    fetchPublicLibrary,
+    enrollFromLibrary,
     fetchTopic,
     deleteOrLeaveTopic,
     retryUnit,

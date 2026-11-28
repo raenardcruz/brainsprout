@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Share2, Trash2, Play, Sparkles, RotateCcw, Trophy, FileText } from 'lucide-vue-next';
+import { Share2, Trash2, Play, Sparkles, RotateCcw, Trophy, FileText, Globe, Hash } from 'lucide-vue-next';
 import type { TopicSummary } from '../types';
 
 const props = defineProps<{
@@ -38,6 +38,14 @@ const pct = computed(() => {
                 {{ topic.title }}
               </h3>
               <span
+                v-if="topic.is_public"
+                class="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700"
+                title="Published in Public Library"
+              >
+                <Globe class="w-3 h-3" />
+                Public
+              </span>
+              <span
                 v-if="topic.role === 'shared'"
                 class="text-[11px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-sky-100 text-sky-700"
               >
@@ -74,6 +82,18 @@ const pct = computed(() => {
       <p class="text-sm text-gray-600 font-semibold line-clamp-2">
         {{ topic.description }}
       </p>
+
+      <!-- Tags -->
+      <div v-if="topic.tags && topic.tags.length > 0" class="flex flex-wrap gap-1.5">
+        <span
+          v-for="tag in topic.tags"
+          :key="tag"
+          class="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-extrabold"
+        >
+          <Hash class="w-3 h-3 text-slate-400" />
+          {{ tag }}
+        </span>
+      </div>
 
       <!-- Generation, Document, or Mistake badges -->
       <div class="flex flex-wrap gap-2">

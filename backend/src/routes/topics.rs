@@ -9,13 +9,15 @@ use crate::{
     error::AppError,
     middleware::auth::{AiApprovedUser, AuthUser},
     models::topic::{
-        CreateTopicRequest, LevelRow, LevelWithProgressDto, TopicDetailDto, TopicDocumentMetaDto,
-        TopicRow, TopicSummaryDto, UnitRow, UnitWithLevelsDto,
+        CreateTopicRequest, LevelRow, LevelWithProgressDto, PublishTopicRequest, TopicDetailDto,
+        TopicDocumentMetaDto, TopicRow, TopicSummaryDto, UnitRow, UnitWithLevelsDto,
+        UpdateTopicTagsRequest,
     },
     services::{
         gemini::resolve_runtime_ai_config,
         generator::{
             create_topic_and_start_background, process_level_image, retry_unit_generation,
+            sync_topic_tags_tx,
         },
         storage::{delete_stored_image_best_effort, resolve_stored_image_url},
     },
@@ -44,6 +46,9 @@ pub async fn list_topics(
         generation_status: String,
         share_code: String,
         share_link_enabled: bool,
+        is_public: bool,
+        published_at: Option<chrono::DateTime<chrono::Utc>>,
+        tags: Vec<String>,
         total_units: i64,
         ready_units: i64,
         total_levels: i64,
@@ -74,6 +79,15 @@ pub async fn list_topics(
             t.generation_status,
             t.share_code,
             t.share_link_enabled,
+            t.is_public,
+            t.published_at,
+            ARRAY(
+                SELECT tg.name
+                FROM topic_tags tt
+                JOIN tags tg ON tg.id = tt.tag_id
+                WHERE tt.topic_id = t.id
+                ORDER BY tg.name ASC
+            ) AS tags,
             (SELECT COUNT(*) FROM units u WHERE u.topic_id = t.id) AS total_units,
             (SELECT COUNT(*) FROM units u WHERE u.topic_id = t.id AND u.generation_status = 'ready') AS ready_units,
             (SELECT COUNT(*) FROM levels l WHERE l.topic_id = t.id) AS total_levels,
@@ -113,6 +127,9 @@ pub async fn list_topics(
             generation_status: r.generation_status,
             share_code: r.share_code,
             share_link_enabled: r.share_link_enabled,
+            is_public: r.is_public,
+            published_at: r.published_at,
+            tags: r.tags,
             total_units: r.total_units,
             ready_units: r.ready_units,
             total_levels: r.total_levels,
@@ -159,6 +176,9 @@ pub async fn get_topic(
         generation_status: String,
         share_code: String,
         share_link_enabled: bool,
+        is_public: bool,
+        published_at: Option<chrono::DateTime<chrono::Utc>>,
+        tags: Vec<String>,
         enrollment_xp: i32,
         enrollment_score: i32,
         levels_completed: i32,
@@ -171,6 +191,15 @@ pub async fn get_topic(
             t.title, t.prompt, t.description, t.difficulty, t.icon_emoji,
             t.accent_color, t.learning_goal, t.activity_mode, t.generation_status, t.share_code,
             t.share_link_enabled,
+            t.is_public,
+            t.published_at,
+            ARRAY(
+                SELECT tg.name
+                FROM topic_tags tt
+                JOIN tags tg ON tg.id = tt.tag_id
+                WHERE tt.topic_id = t.id
+                ORDER BY tg.name ASC
+            ) AS tags,
             e.total_xp AS enrollment_xp,
             e.total_score AS enrollment_score,
             e.levels_completed
@@ -318,6 +347,9 @@ pub async fn get_topic(
         generation_status: topic.generation_status,
         share_code: topic.share_code,
         share_link_enabled: topic.share_link_enabled,
+        is_public: topic.is_public,
+        published_at: topic.published_at,
+        tags: topic.tags,
         enrollment_xp: topic.enrollment_xp,
         enrollment_score: topic.enrollment_score,
         levels_completed: topic.levels_completed,
@@ -441,4 +473,72 @@ pub async fn generate_level_image(
     let image_url = resolve_stored_image_url(&stored_ref, r2_public_base_url.as_deref());
 
     Ok(Json(json!({ "ok": true, "image_url": image_url })))
+}
+
+pub async fn update_topic_tags(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(topic_id): Path<Uuid>,
+    Json(req): Json<UpdateTopicTagsRequest>,
+) -> Result<Json<Value>, AppError> {
+    let topic: TopicRow = sqlx::query_as("SELECT * FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
+
+    if topic.creator_id != auth.id {
+        return Err(AppError::Forbidden(
+            "Only the topic creator can update tags".to_string(),
+        ));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let tags = sync_topic_tags_tx(&mut tx, topic_id, &req.tags).await?;
+    sqlx::query("UPDATE topics SET updated_at = NOW() WHERE id = $1")
+        .bind(topic_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({ "tags": tags })))
+}
+
+pub async fn publish_topic(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(topic_id): Path<Uuid>,
+    Json(req): Json<PublishTopicRequest>,
+) -> Result<Json<Value>, AppError> {
+    let topic: TopicRow = sqlx::query_as("SELECT * FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
+
+    if topic.creator_id != auth.id {
+        return Err(AppError::Forbidden(
+            "Only the topic creator can publish or unpublish this topic".to_string(),
+        ));
+    }
+
+    let row: (bool, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
+        r#"
+        UPDATE topics
+        SET is_public = $2,
+            published_at = CASE WHEN $2 THEN COALESCE(published_at, NOW()) ELSE published_at END,
+            updated_at = NOW()
+        WHERE id = $1
+        RETURNING is_public, published_at
+        "#,
+    )
+    .bind(topic_id)
+    .bind(req.is_public)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(Json(json!({
+        "is_public": row.0,
+        "published_at": row.1
+    })))
 }

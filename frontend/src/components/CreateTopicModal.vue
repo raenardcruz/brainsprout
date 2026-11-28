@@ -7,6 +7,8 @@ import {
   Upload,
   FileText,
   CheckCircle2,
+  Hash,
+  Globe,
 } from 'lucide-vue-next';
 import SproutMascot from './SproutMascot.vue';
 import { useTopicsStore } from '../stores/topics';
@@ -39,6 +41,9 @@ const difficulty = ref<'beginner' | 'intermediate' | 'advanced'>('beginner');
 const activityMode = ref<ActivityMode>('auto');
 const learningGoal = ref('');
 const unitsCount = ref(3);
+const tags = ref<string[]>([]);
+const tagInput = ref('');
+const isPublic = ref(false);
 const attachedFiles = ref<File[]>([]);
 const isDragging = ref(false);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -72,6 +77,9 @@ watch(
   (isOpen) => {
     if (isOpen) {
       prompt.value = props.initialPrompt || '';
+      tags.value = [];
+      tagInput.value = '';
+      isPublic.value = false;
       attachedFiles.value = [];
       if (props.initialFiles?.length) {
         addFiles(props.initialFiles);
@@ -80,6 +88,25 @@ watch(
     }
   },
 );
+
+function addTagsFromInput() {
+  const parts = tagInput.value
+    .split(',')
+    .map((s) => s.trim().replace(/^#+/, '').replace(/\s+/g, ' ').toLowerCase())
+    .filter((s) => s.length > 0 && s.length <= 32);
+  for (const t of parts) {
+    if (tags.value.length >= 8) break;
+    if (!tags.value.includes(t)) {
+      tags.value.push(t);
+    }
+  }
+  tagInput.value = '';
+}
+
+function removeTag(tag: string) {
+  audio.sfx.playClick();
+  tags.value = tags.value.filter((t) => t !== tag);
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -177,12 +204,18 @@ async function submit() {
       })),
     );
 
+    if (tagInput.value.trim()) {
+      addTagsFromInput();
+    }
+
     const created = await topicsStore.createTopic({
       prompt: cleanPrompt,
       difficulty: difficulty.value,
       learning_goal: learningGoal.value.trim() || 'Deep understanding and long-term recall',
       units_count: unitsCount.value,
       activity_mode: activityMode.value,
+      tags: tags.value,
+      is_public: isPublic.value,
       documents,
     });
     audio.sfx.playUnitReady();
@@ -420,6 +453,73 @@ async function submit() {
               class="w-full px-3 py-2 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none font-semibold text-sm"
             />
           </div>
+        </div>
+
+        <!-- Tags & Public Library -->
+        <div class="space-y-3 pt-1">
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="block text-sm font-extrabold uppercase tracking-wide text-gray-500">
+                Tags (Optional)
+              </label>
+              <span class="text-[11px] font-bold text-gray-400">
+                Auto-suggested if left blank
+              </span>
+            </div>
+            <div class="flex gap-2">
+              <div class="relative flex-1">
+                <Hash class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  v-model="tagInput"
+                  type="text"
+                  placeholder="Add tag (press Enter or comma)"
+                  @keydown.enter.prevent="addTagsFromInput"
+                  @keydown.,.prevent="addTagsFromInput"
+                  class="w-full pl-9 pr-3 py-2 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none font-semibold text-sm"
+                />
+              </div>
+              <button
+                type="button"
+                @click="addTagsFromInput"
+                class="btn-3d btn-white px-3.5 py-2 text-xs shrink-0"
+              >
+                Add
+              </button>
+            </div>
+            <div v-if="tags.length > 0" class="flex flex-wrap gap-1.5 mt-2">
+              <span
+                v-for="tag in tags"
+                :key="tag"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold"
+              >
+                #{{ tag }}
+                <button
+                  type="button"
+                  @click="removeTag(tag)"
+                  class="text-emerald-600 hover:text-rose-600 cursor-pointer"
+                >
+                  <X class="w-3 h-3" />
+                </button>
+              </span>
+            </div>
+          </div>
+
+          <label class="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border-2 border-[#E2E8F0] cursor-pointer hover:border-[#10B981] transition-colors">
+            <div class="flex items-center gap-2.5">
+              <Globe class="w-4 h-4 text-[#10B981] shrink-0" />
+              <div>
+                <div class="text-sm font-extrabold text-[#1E293B]">Publish to Public Library</div>
+                <div class="text-xs font-semibold text-gray-500">
+                  Allow other learners to discover and add this course
+                </div>
+              </div>
+            </div>
+            <input
+              v-model="isPublic"
+              type="checkbox"
+              class="w-5 h-5 accent-[#10B981] rounded cursor-pointer"
+            />
+          </label>
         </div>
 
         <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 sm:gap-3 pt-2">

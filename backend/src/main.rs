@@ -14,7 +14,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::{header, HeaderValue, Method, StatusCode},
     response::Response,
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
     Router,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -159,6 +159,20 @@ async fn main() {
         .route(
             "/api/topics/{id}/levels/{level_id}/generate-image",
             post(routes::topics::generate_level_image),
+        )
+        .route(
+            "/api/topics/{id}/tags",
+            put(routes::topics::update_topic_tags),
+        )
+        .route(
+            "/api/topics/{id}/publish",
+            post(routes::topics::publish_topic),
+        )
+        // Public Library
+        .route("/api/library", get(routes::library::list_public_library))
+        .route(
+            "/api/library/{id}/enroll",
+            post(routes::library::enroll_public_topic),
         )
         // Gameplay & Spaced Repetition
         .route(

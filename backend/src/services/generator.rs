@@ -39,6 +39,70 @@ fn generate_share_code() -> String {
         .to_uppercase()
 }
 
+pub fn normalize_tags(raw_tags: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in raw_tags {
+        let collapsed: String = raw
+            .trim()
+            .trim_start_matches('#')
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        if collapsed.is_empty() || collapsed.chars().count() > 32 {
+            continue;
+        }
+        if !out.contains(&collapsed) {
+            out.push(collapsed);
+        }
+        if out.len() >= 8 {
+            break;
+        }
+    }
+    out
+}
+
+pub async fn sync_topic_tags_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    topic_id: Uuid,
+    raw_tags: &[String],
+) -> Result<Vec<String>, AppError> {
+    let normalized = normalize_tags(raw_tags);
+    sqlx::query("DELETE FROM topic_tags WHERE topic_id = $1")
+        .bind(topic_id)
+        .execute(&mut **tx)
+        .await?;
+
+    for tag_name in &normalized {
+        let tag_row: (Uuid,) = sqlx::query_as(
+            r#"
+            INSERT INTO tags (id, name)
+            VALUES ($1, $2)
+            ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+            RETURNING id
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(tag_name)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO topic_tags (topic_id, tag_id)
+            VALUES ($1, $2)
+            ON CONFLICT (topic_id, tag_id) DO NOTHING
+            "#,
+        )
+        .bind(topic_id)
+        .bind(tag_row.0)
+        .execute(&mut **tx)
+        .await?;
+    }
+
+    Ok(normalized)
+}
+
 pub async fn create_topic_and_start_background(
     state: &AppState,
     user_id: Uuid,
@@ -121,6 +185,21 @@ pub async fn create_topic_and_start_background(
     let share_code = generate_share_code();
     let has_more_units = stage1.units_outline.len() > 1;
     let initial_topic_status = if has_more_units { "generating" } else { "ready" };
+    let is_public = req.is_public.unwrap_or(false);
+
+    let mut combined_tags = req.tags.clone();
+    if combined_tags.is_empty() {
+        combined_tags = stage1.tags.clone();
+    } else {
+        for t in &stage1.tags {
+            if combined_tags.len() >= 6 {
+                break;
+            }
+            if !combined_tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                combined_tags.push(t.clone());
+            }
+        }
+    }
 
     let mut tx = state.pool.begin().await?;
 
@@ -129,9 +208,9 @@ pub async fn create_topic_and_start_background(
         INSERT INTO topics (
             id, creator_id, title, prompt, description, difficulty,
             icon_emoji, accent_color, learning_goal, activity_mode, generation_status,
-            share_code, share_link_enabled
+            share_code, share_link_enabled, is_public, published_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, FALSE)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, FALSE, $13, CASE WHEN $13 THEN NOW() ELSE NULL END)
         RETURNING *
         "#,
     )
@@ -147,8 +226,11 @@ pub async fn create_topic_and_start_background(
     .bind(activity_mode)
     .bind(initial_topic_status)
     .bind(&share_code)
+    .bind(is_public)
     .fetch_one(&mut *tx)
     .await?;
+
+    sync_topic_tags_tx(&mut tx, topic_id, &combined_tags).await?;
 
     for doc in &prepared_docs {
         sqlx::query(

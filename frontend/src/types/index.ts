@@ -229,6 +229,9 @@ export interface TopicSummary {
   generation_status: 'generating' | 'ready' | 'partial_failed';
   share_code: string;
   share_link_enabled: boolean;
+  is_public: boolean;
+  published_at: string | null;
+  tags: string[];
   total_units: number;
   ready_units: number;
   total_levels: number;
@@ -256,6 +259,9 @@ export interface TopicDetail {
   generation_status: 'generating' | 'ready' | 'partial_failed';
   share_code: string;
   share_link_enabled: boolean;
+  is_public: boolean;
+  published_at: string | null;
+  tags: string[];
   enrollment_xp: number;
   enrollment_score: number;
   levels_completed: number;
@@ -353,4 +359,38 @@ export interface AskTutorResponse {
   plain_summary: string;
   a2ui_messages: import('../a2ui/types').A2uiMessage[];
   model: string;
+}
+
+export interface PublicTopic {
+  id: string;
+  creator_id: string;
+  creator_username: string;
+  creator_display_name: string;
+  title: string;
+  description: string;
+  difficulty: string;
+  icon_emoji: string;
+  accent_color: string;
+  learning_goal: string;
+  activity_mode: ActivityMode;
+  document_count: number;
+  generation_status: 'generating' | 'ready' | 'partial_failed';
+  total_units: number;
+  ready_units: number;
+  total_levels: number;
+  learners_count: number;
+  tags: string[];
+  already_enrolled: boolean;
+  published_at: string | null;
+  created_at: string;
+}
+
+export interface TagSummary {
+  name: string;
+  topic_count: number;
+}
+
+export interface PublicLibraryResponse {
+  topics: PublicTopic[];
+  available_tags: TagSummary[];
 }

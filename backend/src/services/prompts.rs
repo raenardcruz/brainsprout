@@ -211,7 +211,7 @@ Activity Style: "{mode}"
 Number of Units: {units_count} (4 levels per unit: levels 1-2 "lesson", level 3 "practice", level 4 "boss_review")
 
 Generate:
-1. Course metadata ("title", "description", "icon_emoji", "accent_color" hex).
+1. Course metadata ("title", "description", "icon_emoji", "accent_color" hex, "tags": 2-4 concise lowercase topic tags like ["rust", "systems programming"]).
 2. "units_outline": All {units_count} units in logical progression. Use color_theme rotating among ["green", "blue", "purple", "gold", "coral"]. Each unit lists 4 "level_titles" stubs.
 3. "unit_1_levels": COMPLETE playable JSON for all 4 levels of Unit 1 right now!
    {activity_directive}
@@ -223,6 +223,7 @@ Return ONLY valid JSON matching this exact schema:
   "description": "1-2 engaging sentences",
   "icon_emoji": "🧠",
   "accent_color": "#58CC02",
+  "tags": ["subject", "subtopic"],
   "units_outline": [
     {{
       "order_index": 1,

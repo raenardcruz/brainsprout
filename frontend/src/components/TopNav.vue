@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
-import { Flame, Gem, Heart, Volume2, VolumeX, Settings, LogOut, Sprout } from 'lucide-vue-next';
+import { Flame, Gem, Heart, Volume2, VolumeX, Settings, LogOut, Sprout, Compass } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
 
@@ -47,6 +47,16 @@ async function handleLogout() {
       </RouterLink>
 
       <div v-if="auth.user" class="flex items-center gap-1.5 sm:gap-3">
+        <RouterLink
+          to="/library"
+          @click="audio.sfx.playClick()"
+          class="px-2.5 sm:px-3 py-1 sm:py-1.5 inline-flex items-center gap-1.5 rounded-xl border-2 border-[#E2E8F0] hover:border-[#10B981] hover:bg-emerald-50 text-xs sm:text-sm font-extrabold text-gray-700 hover:text-[#059669] transition-colors shrink-0"
+          title="Public Library"
+        >
+          <Compass class="w-4 h-4 text-[#10B981]" />
+          <span class="hidden sm:inline">Library</span>
+        </RouterLink>
+
         <div
           class="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-orange-50 border border-orange-200 font-extrabold text-orange-600 text-xs sm:text-sm"
           title="Daily Streak"

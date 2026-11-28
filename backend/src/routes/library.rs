@@ -1,0 +1,215 @@
+use axum::{
+    extract::{Path, Query, State},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::{
+    error::AppError,
+    middleware::auth::AuthUser,
+    models::topic::{PublicLibraryResponse, PublicTopicDto, TagSummaryDto},
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct LibraryQuery {
+    pub q: Option<String>,
+    pub tag: Option<String>,
+    pub difficulty: Option<String>,
+}
+
+pub async fn list_public_library(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(query): Query<LibraryQuery>,
+) -> Result<Json<PublicLibraryResponse>, AppError> {
+    let search_q = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{}%", s.to_lowercase()));
+
+    let tag_filter = query
+        .tag
+        .as_deref()
+        .map(|s| s.trim().trim_start_matches('#').to_lowercase())
+        .filter(|s| !s.is_empty());
+
+    let diff_filter = query
+        .difficulty
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        id: Uuid,
+        creator_id: Uuid,
+        creator_username: String,
+        creator_display_name: String,
+        title: String,
+        description: String,
+        difficulty: String,
+        icon_emoji: String,
+        accent_color: String,
+        learning_goal: String,
+        activity_mode: String,
+        document_count: i64,
+        generation_status: String,
+        total_units: i64,
+        ready_units: i64,
+        total_levels: i64,
+        learners_count: i64,
+        tags: Vec<String>,
+        already_enrolled: bool,
+        published_at: Option<chrono::DateTime<chrono::Utc>>,
+        created_at: chrono::DateTime<chrono::Utc>,
+    }
+
+    let rows: Vec<Row> = sqlx::query_as(
+        r#"
+        SELECT
+            t.id,
+            t.creator_id,
+            c.username AS creator_username,
+            c.display_name AS creator_display_name,
+            t.title,
+            t.description,
+            t.difficulty,
+            t.icon_emoji,
+            t.accent_color,
+            t.learning_goal,
+            t.activity_mode,
+            (SELECT COUNT(*) FROM topic_documents d WHERE d.topic_id = t.id) AS document_count,
+            t.generation_status,
+            (SELECT COUNT(*) FROM units u WHERE u.topic_id = t.id) AS total_units,
+            (SELECT COUNT(*) FROM units u WHERE u.topic_id = t.id AND u.generation_status = 'ready') AS ready_units,
+            (SELECT COUNT(*) FROM levels l WHERE l.topic_id = t.id) AS total_levels,
+            (SELECT COUNT(*) FROM topic_enrollments e2 WHERE e2.topic_id = t.id) AS learners_count,
+            ARRAY(
+                SELECT tg.name
+                FROM topic_tags tt
+                JOIN tags tg ON tg.id = tt.tag_id
+                WHERE tt.topic_id = t.id
+                ORDER BY tg.name ASC
+            ) AS tags,
+            EXISTS(
+                SELECT 1 FROM topic_enrollments e3 WHERE e3.topic_id = t.id AND e3.user_id = $1
+            ) AS already_enrolled,
+            t.published_at,
+            t.created_at
+        FROM topics t
+        JOIN users c ON c.id = t.creator_id
+        WHERE t.is_public = TRUE
+          AND ($2::TEXT IS NULL OR (
+              LOWER(t.title) LIKE $2
+              OR LOWER(t.description) LIKE $2
+              OR EXISTS (
+                  SELECT 1 FROM topic_tags tt2
+                  JOIN tags tg2 ON tg2.id = tt2.tag_id
+                  WHERE tt2.topic_id = t.id AND LOWER(tg2.name) LIKE $2
+              )
+          ))
+          AND ($3::TEXT IS NULL OR EXISTS (
+              SELECT 1 FROM topic_tags tt3
+              JOIN tags tg3 ON tg3.id = tt3.tag_id
+              WHERE tt3.topic_id = t.id AND tg3.name = $3
+          ))
+          AND ($4::TEXT IS NULL OR LOWER(t.difficulty) = $4)
+        ORDER BY t.published_at DESC NULLS LAST, t.created_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(auth.id)
+    .bind(&search_q)
+    .bind(&tag_filter)
+    .bind(&diff_filter)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let available_tags: Vec<TagSummaryDto> = sqlx::query_as(
+        r#"
+        SELECT tg.name, COUNT(DISTINCT tt.topic_id) AS topic_count
+        FROM tags tg
+        JOIN topic_tags tt ON tt.tag_id = tg.id
+        JOIN topics t ON t.id = tt.topic_id
+        WHERE t.is_public = TRUE
+        GROUP BY tg.id, tg.name
+        ORDER BY topic_count DESC, tg.name ASC
+        LIMIT 50
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let topics = rows
+        .into_iter()
+        .map(|r| PublicTopicDto {
+            id: r.id,
+            creator_id: r.creator_id,
+            creator_username: r.creator_username,
+            creator_display_name: r.creator_display_name,
+            title: r.title,
+            description: r.description,
+            difficulty: r.difficulty,
+            icon_emoji: r.icon_emoji,
+            accent_color: r.accent_color,
+            learning_goal: r.learning_goal,
+            activity_mode: r.activity_mode,
+            document_count: r.document_count,
+            generation_status: r.generation_status,
+            total_units: r.total_units,
+            ready_units: r.ready_units,
+            total_levels: r.total_levels,
+            learners_count: r.learners_count,
+            tags: r.tags,
+            already_enrolled: r.already_enrolled,
+            published_at: r.published_at,
+            created_at: r.created_at,
+        })
+        .collect();
+
+    Ok(Json(PublicLibraryResponse {
+        topics,
+        available_tags,
+    }))
+}
+
+pub async fn enroll_public_topic(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(topic_id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    let topic: Option<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, is_public FROM topics WHERE id = $1")
+            .bind(topic_id)
+            .fetch_optional(&state.pool)
+            .await?;
+
+    let (_, is_public) =
+        topic.ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
+
+    if !is_public {
+        return Err(AppError::Forbidden(
+            "This topic is not published in the public library".to_string(),
+        ));
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO topic_enrollments (id, user_id, topic_id, role)
+        VALUES ($1, $2, $3, 'shared')
+        ON CONFLICT (user_id, topic_id) DO NOTHING
+        "#,
+    )
+    .bind(Uuid::new_v4())
+    .bind(auth.id)
+    .bind(topic_id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({ "ok": true, "topic_id": topic_id })))
+}

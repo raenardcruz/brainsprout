@@ -1,23 +1,29 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { X, Link2, Copy, Check, UserPlus, Trash2, RefreshCw } from 'lucide-vue-next';
+import { X, Link2, Copy, Check, UserPlus, Trash2, RefreshCw, Globe } from 'lucide-vue-next';
 import { apiRequest } from '../api/client';
 import type { TopicShareEntry, TopicSharesResponse } from '../types';
 import { useAudioStore } from '../stores/audio';
+import { useTopicsStore } from '../stores/topics';
 
 const props = defineProps<{
   open: boolean;
   topicId: string;
   topicTitle: string;
+  isPublic?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'close'): void;
+  (e: 'published', isPublic: boolean): void;
 }>();
 
 const audio = useAudioStore();
-const tab = ref<'user' | 'link'>('user');
+const topicsStore = useTopicsStore();
+const tab = ref<'user' | 'link' | 'public'>('user');
 const shares = ref<TopicSharesResponse | null>(null);
+const publicState = ref(false);
+const publishing = ref(false);
 const identifier = ref('');
 const loading = ref(false);
 const errorMsg = ref('');
@@ -41,10 +47,28 @@ watch(
   (isOpen) => {
     if (isOpen) {
       identifier.value = '';
+      publicState.value = Boolean(props.isPublic);
       loadShares();
     }
   },
 );
+
+async function togglePublic(next: boolean) {
+  if (!props.topicId || publishing.value) return;
+  publishing.value = true;
+  errorMsg.value = '';
+  try {
+    const res = await topicsStore.publishTopic(props.topicId, next);
+    publicState.value = res.is_public;
+    audio.sfx.playCorrect(1);
+    emit('published', res.is_public);
+  } catch (err) {
+    audio.sfx.playWrong();
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to update public library status';
+  } finally {
+    publishing.value = false;
+  }
+}
 
 async function shareWithUser() {
   if (!identifier.value.trim()) return;
@@ -119,20 +143,27 @@ async function copyLink() {
         </p>
       </div>
 
-      <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-gray-100">
+      <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-gray-100">
         <button
           @click="tab = 'user'"
-          class="py-2 rounded-xl text-sm font-extrabold cursor-pointer"
+          class="py-2 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer"
           :class="tab === 'user' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
         >
-          Share with User
+          Direct User
         </button>
         <button
           @click="tab = 'link'"
-          class="py-2 rounded-xl text-sm font-extrabold cursor-pointer"
+          class="py-2 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer"
           :class="tab === 'link' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
         >
           Share Link
+        </button>
+        <button
+          @click="tab = 'public'"
+          class="py-2 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer"
+          :class="tab === 'public' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
+        >
+          Public Library
         </button>
       </div>
 
@@ -183,7 +214,7 @@ async function copyLink() {
         </p>
       </div>
 
-      <div v-else-if="shares" class="space-y-4">
+      <div v-else-if="tab === 'link' && shares" class="space-y-4">
         <div class="flex items-center justify-between p-4 rounded-2xl bg-gray-50 border border-gray-200">
           <div>
             <div class="font-extrabold text-sm">Enable Shareable Link</div>
@@ -230,6 +261,36 @@ async function copyLink() {
             </button>
           </div>
         </div>
+      </div>
+
+      <div v-else-if="tab === 'public'" class="space-y-4">
+        <div class="flex items-center justify-between gap-3 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+          <div class="flex items-start gap-2.5">
+            <Globe class="w-5 h-5 text-[#10B981] shrink-0 mt-0.5" />
+            <div>
+              <div class="font-extrabold text-sm text-[#1E293B]">Publish to Public Library</div>
+              <div class="text-xs font-semibold text-gray-600">
+                Anyone on BrainSprout can discover this topic by tag or search and add it to their account.
+              </div>
+            </div>
+          </div>
+          <button
+            :disabled="publishing"
+            @click="togglePublic(!publicState)"
+            class="px-4 py-2 rounded-xl font-extrabold text-xs cursor-pointer shrink-0 disabled:opacity-50"
+            :class="
+              publicState
+                ? 'bg-[#10B981] text-white'
+                : 'bg-gray-200 text-gray-600'
+            "
+          >
+            {{ publicState ? 'PUBLISHED' : 'PRIVATE' }}
+          </button>
+        </div>
+
+        <p v-if="publicState" class="text-xs font-bold text-emerald-700 text-center">
+          This topic is live in the Public Library! Learners can add it with one click.
+        </p>
       </div>
     </div>
   </div>

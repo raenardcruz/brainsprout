@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Sparkles, RotateCcw, Users, Link2, AlertTriangle, Plus, Lock, Paperclip } from 'lucide-vue-next';
+import { Sparkles, RotateCcw, Users, Link2, AlertTriangle, Plus, Lock, Paperclip, Compass } from 'lucide-vue-next';
 import SproutMascot from '../components/SproutMascot.vue';
 import TopicCard from '../components/TopicCard.vue';
 import CreateTopicModal from '../components/CreateTopicModal.vue';
@@ -214,6 +214,14 @@ function joinByCode() {
             <button type="submit" class="btn-3d btn-blue px-6 py-3 text-sm shrink-0">
               Join Shared Topic
             </button>
+            <RouterLink
+              to="/library"
+              @click="audio.sfx.playClick()"
+              class="btn-3d btn-green px-5 py-3 text-sm shrink-0"
+            >
+              <Compass class="w-4 h-4" />
+              Browse Library
+            </RouterLink>
           </form>
         </div>
       </div>
@@ -378,6 +386,7 @@ function joinByCode() {
       :open="Boolean(shareTarget)"
       :topic-id="shareTarget?.id || ''"
       :topic-title="shareTarget?.title || ''"
+      :is-public="shareTarget?.is_public"
       @close="shareTarget = null"
     />
   </div>

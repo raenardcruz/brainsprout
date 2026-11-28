@@ -8,12 +8,14 @@ import LevelPlayerView from '../views/LevelPlayerView.vue';
 import MistakeReviewView from '../views/MistakeReviewView.vue';
 import ShareAcceptView from '../views/ShareAcceptView.vue';
 import SettingsView from '../views/SettingsView.vue';
+import LibraryView from '../views/LibraryView.vue';
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/auth', name: 'auth', component: AuthView, meta: { public: true } },
     { path: '/', name: 'home', component: HomeView },
+    { path: '/library', name: 'library', component: LibraryView },
     { path: '/topics/:id', name: 'topic', component: TopicPathView },
     { path: '/topics/:id/play/:levelId', name: 'play', component: LevelPlayerView },
     { path: '/topics/:id/review', name: 'topic-review', component: MistakeReviewView },

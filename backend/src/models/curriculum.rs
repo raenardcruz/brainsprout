@@ -230,6 +230,8 @@ pub struct Stage1CourseResponse {
     pub icon_emoji: String,
     #[serde(default = "default_accent")]
     pub accent_color: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub units_outline: Vec<UnitOutline>,
     pub unit_1_levels: Vec<GeneratedLevelSpec>,
 }

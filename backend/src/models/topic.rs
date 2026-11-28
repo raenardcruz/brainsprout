@@ -21,7 +21,21 @@ pub struct CreateTopicRequest {
     #[serde(default)]
     pub activity_mode: Option<String>,
     #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub is_public: Option<bool>,
+    #[serde(default)]
     pub documents: Vec<CreateTopicDocumentInput>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTopicTagsRequest {
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PublishTopicRequest {
+    pub is_public: bool,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
@@ -58,6 +72,8 @@ pub struct TopicRow {
     pub generation_status: String,
     pub share_code: String,
     pub share_link_enabled: bool,
+    pub is_public: bool,
+    pub published_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub activity_mode: String,
@@ -113,6 +129,9 @@ pub struct TopicSummaryDto {
     pub generation_status: String,
     pub share_code: String,
     pub share_link_enabled: bool,
+    pub is_public: bool,
+    pub published_at: Option<DateTime<Utc>>,
+    pub tags: Vec<String>,
     pub total_units: i64,
     pub ready_units: i64,
     pub total_levels: i64,
@@ -177,6 +196,9 @@ pub struct TopicDetailDto {
     pub generation_status: String,
     pub share_code: String,
     pub share_link_enabled: bool,
+    pub is_public: bool,
+    pub published_at: Option<DateTime<Utc>>,
+    pub tags: Vec<String>,
     pub enrollment_xp: i32,
     pub enrollment_score: i32,
     pub levels_completed: i32,
@@ -232,4 +254,41 @@ pub struct ReviewMistakeResponse {
     pub hearts: i32,
     pub next_interval_days: i32,
     pub next_review_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublicTopicDto {
+    pub id: Uuid,
+    pub creator_id: Uuid,
+    pub creator_username: String,
+    pub creator_display_name: String,
+    pub title: String,
+    pub description: String,
+    pub difficulty: String,
+    pub icon_emoji: String,
+    pub accent_color: String,
+    pub learning_goal: String,
+    pub activity_mode: String,
+    pub document_count: i64,
+    pub generation_status: String,
+    pub total_units: i64,
+    pub ready_units: i64,
+    pub total_levels: i64,
+    pub learners_count: i64,
+    pub tags: Vec<String>,
+    pub already_enrolled: bool,
+    pub published_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct TagSummaryDto {
+    pub name: String,
+    pub topic_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublicLibraryResponse {
+    pub topics: Vec<PublicTopicDto>,
+    pub available_tags: Vec<TagSummaryDto>,
 }

@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod gameplay;
 pub mod health;
+pub mod library;
 pub mod settings;
 pub mod shares;
 pub mod topics;
