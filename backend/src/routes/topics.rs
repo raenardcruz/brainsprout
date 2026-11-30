@@ -20,6 +20,11 @@ use crate::{
             sync_topic_tags_tx,
         },
         storage::{delete_stored_image_best_effort, resolve_stored_image_url},
+        topic_improvement::{
+            apply_topic_improvement, suggest_topic_improvement, ApplyTopicImprovementRequest,
+            ApplyTopicImprovementResponse, SuggestTopicImprovementRequest,
+            SuggestTopicImprovementResponse,
+        },
     },
     state::AppState,
 };
@@ -541,4 +546,48 @@ pub async fn publish_topic(
         "is_public": row.0,
         "published_at": row.1
     })))
+}
+
+pub async fn suggest_topic_edit(
+    State(state): State<AppState>,
+    AiApprovedUser(auth): AiApprovedUser,
+    Path(topic_id): Path<Uuid>,
+    Json(req): Json<SuggestTopicImprovementRequest>,
+) -> Result<Json<SuggestTopicImprovementResponse>, AppError> {
+    let topic: TopicRow = sqlx::query_as("SELECT * FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
+
+    if topic.creator_id != auth.id {
+        return Err(AppError::Forbidden(
+            "Only the topic owner can improve this topic".to_string(),
+        ));
+    }
+
+    let res = suggest_topic_improvement(&state, &topic, &req).await?;
+    Ok(Json(res))
+}
+
+pub async fn apply_topic_edit(
+    State(state): State<AppState>,
+    AiApprovedUser(auth): AiApprovedUser,
+    Path(topic_id): Path<Uuid>,
+    Json(req): Json<ApplyTopicImprovementRequest>,
+) -> Result<Json<ApplyTopicImprovementResponse>, AppError> {
+    let topic: TopicRow = sqlx::query_as("SELECT * FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
+
+    if topic.creator_id != auth.id {
+        return Err(AppError::Forbidden(
+            "Only the topic owner can apply improvements to this topic".to_string(),
+        ));
+    }
+
+    let res = apply_topic_improvement(&state, &topic, req.proposal).await?;
+    Ok(Json(res))
 }

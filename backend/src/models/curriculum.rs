@@ -288,6 +288,294 @@ pub fn enforce_image_budget(levels: &mut [GeneratedLevelSpec], max_per_unit: usi
     }
 }
 
+use crate::models::a2ui::LevelCorrectionProposal;
+
+#[derive(Debug, Clone)]
+pub struct PreparedLevelCorrection {
+    pub target_kind: String,
+    pub original_json: serde_json::Value,
+    pub updated_json: serde_json::Value,
+    pub updated_content: LevelContentJson,
+    pub reason: String,
+}
+
+fn has_unique_non_empty(items: &[String]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    for item in items {
+        let norm = item.trim().to_ascii_lowercase();
+        if norm.is_empty() || !seen.insert(norm) {
+            return false;
+        }
+    }
+    true
+}
+
+fn set_exercise_id(ex: &mut Exercise, new_id: String) {
+    match ex {
+        Exercise::MultipleChoice { id, .. }
+        | Exercise::FillBlank { id, .. }
+        | Exercise::MatchPairs { id, .. }
+        | Exercise::OrderSequence { id, .. }
+        | Exercise::TrueFalseSpot { id, .. }
+        | Exercise::GuidedActivity { id, .. } => *id = new_id,
+    }
+}
+
+pub fn validate_exercise(ex: &Exercise) -> Result<(), String> {
+    match ex {
+        Exercise::MultipleChoice {
+            prompt,
+            options,
+            correct_index,
+            explanation,
+            ..
+        } => {
+            if prompt.trim().is_empty() {
+                return Err("Multiple choice prompt cannot be empty".to_string());
+            }
+            if options.len() < 2 || options.len() > 6 {
+                return Err("Multiple choice must have between 2 and 6 options".to_string());
+            }
+            if !has_unique_non_empty(options) {
+                return Err("Multiple choice options must all be non-empty and distinct".to_string());
+            }
+            if *correct_index >= options.len() {
+                return Err("Multiple choice correct_index is out of bounds".to_string());
+            }
+            if explanation.trim().is_empty() {
+                return Err("Multiple choice explanation cannot be empty".to_string());
+            }
+        }
+        Exercise::FillBlank {
+            prompt,
+            sentence_parts,
+            correct_answers,
+            word_bank,
+            explanation,
+            ..
+        } => {
+            if prompt.trim().is_empty() {
+                return Err("Fill-in-the-blank prompt cannot be empty".to_string());
+            }
+            if correct_answers.is_empty() {
+                return Err("Fill-in-the-blank must have at least one answer".to_string());
+            }
+            if sentence_parts.len() != correct_answers.len() + 1 {
+                return Err(
+                    "Fill-in-the-blank sentence_parts length must equal correct_answers + 1"
+                        .to_string(),
+                );
+            }
+            if correct_answers.iter().any(|a| a.trim().is_empty()) {
+                return Err("Fill-in-the-blank correct_answers cannot contain empty values".to_string());
+            }
+            if word_bank.iter().any(|w| w.trim().is_empty()) || word_bank.len() < correct_answers.len() {
+                return Err("Fill-in-the-blank word_bank is invalid".to_string());
+            }
+            for ans in correct_answers {
+                let norm = ans.trim().to_ascii_lowercase();
+                if !word_bank.iter().any(|w| w.trim().to_ascii_lowercase() == norm) {
+                    return Err(format!(
+                        "Fill-in-the-blank answer '{}' must be present in word_bank",
+                        ans
+                    ));
+                }
+            }
+            if explanation.trim().is_empty() {
+                return Err("Fill-in-the-blank explanation cannot be empty".to_string());
+            }
+        }
+        Exercise::MatchPairs {
+            prompt,
+            pairs,
+            explanation,
+            ..
+        } => {
+            if prompt.trim().is_empty() {
+                return Err("Match pairs prompt cannot be empty".to_string());
+            }
+            if pairs.len() < 2 {
+                return Err("Match pairs must have at least 2 pairs".to_string());
+            }
+            let lefts: Vec<String> = pairs.iter().map(|p| p.left.clone()).collect();
+            let rights: Vec<String> = pairs.iter().map(|p| p.right.clone()).collect();
+            if !has_unique_non_empty(&lefts) || !has_unique_non_empty(&rights) {
+                return Err("Match pairs items must be non-empty and distinct on each side".to_string());
+            }
+            if explanation.trim().is_empty() {
+                return Err("Match pairs explanation cannot be empty".to_string());
+            }
+        }
+        Exercise::OrderSequence {
+            prompt,
+            items,
+            explanation,
+            ..
+        } => {
+            if prompt.trim().is_empty() {
+                return Err("Order sequence prompt cannot be empty".to_string());
+            }
+            if items.len() < 2 || !has_unique_non_empty(items) {
+                return Err("Order sequence must have at least 2 distinct non-empty items".to_string());
+            }
+            if explanation.trim().is_empty() {
+                return Err("Order sequence explanation cannot be empty".to_string());
+            }
+        }
+        Exercise::TrueFalseSpot {
+            prompt,
+            statement,
+            is_true,
+            flawed_segment,
+            correction,
+            explanation,
+            ..
+        } => {
+            if prompt.trim().is_empty() || statement.trim().is_empty() {
+                return Err("True/False prompt and statement cannot be empty".to_string());
+            }
+            if !*is_true {
+                let has_flawed = flawed_segment
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                let has_corr = correction
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+                if !has_flawed || !has_corr {
+                    return Err(
+                        "False statements must include both flawed_segment and correction"
+                            .to_string(),
+                    );
+                }
+            }
+            if explanation.trim().is_empty() {
+                return Err("True/False explanation cannot be empty".to_string());
+            }
+        }
+        Exercise::GuidedActivity {
+            prompt,
+            instruction,
+            explanation,
+            ..
+        } => {
+            if prompt.trim().is_empty() || instruction.trim().is_empty() {
+                return Err("Guided activity prompt and instruction cannot be empty".to_string());
+            }
+            if explanation.trim().is_empty() {
+                return Err("Guided activity explanation cannot be empty".to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_concept_card(card: &ConceptCard) -> Result<(), String> {
+    if card.title.trim().is_empty() {
+        return Err("Concept card title cannot be empty".to_string());
+    }
+    if card.body.trim().is_empty() {
+        return Err("Concept card body cannot be empty".to_string());
+    }
+    if card.key_takeaway.trim().is_empty() {
+        return Err("Concept card key_takeaway cannot be empty".to_string());
+    }
+    Ok(())
+}
+
+pub fn validate_and_prepare_correction(
+    content: &LevelContentJson,
+    proposal: &LevelCorrectionProposal,
+) -> Result<PreparedLevelCorrection, String> {
+    let kind = proposal.target_kind.trim().to_ascii_lowercase();
+    let target_id = proposal
+        .target_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if kind == "exercise" {
+        let idx = target_id
+            .and_then(|tid| content.exercises.iter().position(|e| e.id() == tid))
+            .or(proposal.target_index)
+            .ok_or_else(|| "Target exercise could not be found in this level".to_string())?;
+
+        let orig = content
+            .exercises
+            .get(idx)
+            .ok_or_else(|| "Target exercise index out of bounds".to_string())?;
+
+        let mut updated: Exercise = serde_json::from_value(proposal.updated_item.clone())
+            .map_err(|e| format!("Invalid exercise JSON: {e}"))?;
+
+        if std::mem::discriminant(orig) != std::mem::discriminant(&updated) {
+            return Err("Correction cannot change the exercise type".to_string());
+        }
+
+        if !orig.id().is_empty() {
+            set_exercise_id(&mut updated, orig.id().to_string());
+        }
+
+        validate_exercise(&updated)?;
+
+        let orig_val = serde_json::to_value(orig).map_err(|e| e.to_string())?;
+        let updated_val = serde_json::to_value(&updated).map_err(|e| e.to_string())?;
+        if orig_val == updated_val {
+            return Err("Proposed correction makes no changes".to_string());
+        }
+
+        let mut next_content = content.clone();
+        next_content.exercises[idx] = updated;
+
+        Ok(PreparedLevelCorrection {
+            target_kind: "exercise".to_string(),
+            original_json: orig_val,
+            updated_json: updated_val,
+            updated_content: next_content,
+            reason: proposal.reason.trim().to_string(),
+        })
+    } else if kind == "concept_card" || kind == "concept" {
+        let idx = target_id
+            .and_then(|tid| content.concept_cards.iter().position(|c| c.id == tid))
+            .or(proposal.target_index)
+            .ok_or_else(|| "Target concept card could not be found in this level".to_string())?;
+
+        let orig = content
+            .concept_cards
+            .get(idx)
+            .ok_or_else(|| "Target concept card index out of bounds".to_string())?;
+
+        let mut updated: ConceptCard = serde_json::from_value(proposal.updated_item.clone())
+            .map_err(|e| format!("Invalid concept card JSON: {e}"))?;
+
+        if !orig.id.is_empty() {
+            updated.id = orig.id.clone();
+        }
+
+        validate_concept_card(&updated)?;
+
+        let orig_val = serde_json::to_value(orig).map_err(|e| e.to_string())?;
+        let updated_val = serde_json::to_value(&updated).map_err(|e| e.to_string())?;
+        if orig_val == updated_val {
+            return Err("Proposed correction makes no changes".to_string());
+        }
+
+        let mut next_content = content.clone();
+        next_content.concept_cards[idx] = updated;
+
+        Ok(PreparedLevelCorrection {
+            target_kind: "concept_card".to_string(),
+            original_json: orig_val,
+            updated_json: updated_val,
+            updated_content: next_content,
+            reason: proposal.reason.trim().to_string(),
+        })
+    } else {
+        Err("Correction target_kind must be 'exercise' or 'concept_card'".to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

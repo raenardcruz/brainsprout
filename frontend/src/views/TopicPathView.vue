@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem, FileText, Globe, Hash, Plus, X } from 'lucide-vue-next';
+import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem, FileText, Globe, Hash, Plus, X, Sparkles } from 'lucide-vue-next';
 import WindingPath from '../components/WindingPath.vue';
 import ShareTopicModal from '../components/ShareTopicModal.vue';
 import JsonInspectorModal from '../components/JsonInspectorModal.vue';
+import ImproveTopicModal from '../components/ImproveTopicModal.vue';
 import SproutMascot from '../components/SproutMascot.vue';
 import AiTutorBubble from '../components/AiTutorBubble.vue';
 import TopicAnimatedBackground from '../components/TopicAnimatedBackground.vue';
@@ -22,6 +23,8 @@ const auth = useAuthStore();
 const topicId = computed(() => route.params.id as string);
 const shareOpen = ref(false);
 const jsonOpen = ref(false);
+const improveOpen = ref(false);
+const improvedBanner = ref('');
 const editingTags = ref(false);
 const newTagInput = ref('');
 const savingTags = ref(false);
@@ -155,7 +158,17 @@ async function removeTopicTag(tag: string) {
             All Topics
           </RouterLink>
 
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-if="topicsStore.currentTopic.role === 'owner' && auth.canUseAi"
+              :disabled="topicsStore.currentTopic.generation_status === 'generating'"
+              @click="improveOpen = true; audio.sfx.playClick()"
+              class="btn-3d btn-white px-3 sm:px-3.5 py-2 text-xs text-violet-700"
+              :title="topicsStore.currentTopic.generation_status === 'generating' ? 'Wait for topic generation to finish' : 'Prompt AI to suggest improvements'"
+            >
+              <Sparkles class="w-4 h-4 text-violet-600" />
+              Improve with AI
+            </button>
             <button
               @click="jsonOpen = true; audio.sfx.playClick()"
               class="btn-3d btn-white px-3 sm:px-3.5 py-2 text-xs"
@@ -183,6 +196,22 @@ async function removeTopicTag(tag: string) {
               Share
             </button>
           </div>
+        </div>
+
+        <div
+          v-if="improvedBanner"
+          class="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-200 flex items-center justify-between gap-3 text-xs font-extrabold text-emerald-800"
+        >
+          <span class="flex items-center gap-2">
+            <Sparkles class="w-4 h-4 text-emerald-600 shrink-0" />
+            Topic updated: {{ improvedBanner }}
+          </span>
+          <button
+            @click="improvedBanner = ''"
+            class="p-1 rounded-lg hover:bg-emerald-100 text-emerald-600 cursor-pointer shrink-0"
+          >
+            <X class="w-4 h-4" />
+          </button>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
@@ -357,6 +386,15 @@ async function removeTopicTag(tag: string) {
       :title="topicsStore.currentTopic?.title || 'course'"
       :data="topicsStore.currentTopic"
       @close="jsonOpen = false"
+    />
+
+    <ImproveTopicModal
+      :open="improveOpen"
+      :topic-id="topicId"
+      :topic-title="topicsStore.currentTopic?.title || ''"
+      :topic-emoji="topicsStore.currentTopic?.icon_emoji"
+      @close="improveOpen = false"
+      @applied="(summary) => { improvedBanner = summary; }"
     />
 
     <AiTutorBubble

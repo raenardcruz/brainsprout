@@ -111,6 +111,19 @@ fn default_empty_obj() -> Value {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct LevelCorrectionProposal {
+    #[serde(default)]
+    pub target_kind: String, // "exercise" | "concept_card"
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub target_index: Option<usize>,
+    #[serde(default)]
+    pub reason: String,
+    pub updated_item: Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct LlmA2uiResponse {
     #[serde(default)]
     pub plain_summary: String,
@@ -120,6 +133,8 @@ pub struct LlmA2uiResponse {
     pub data_model: Value,
     #[serde(default)]
     pub components: Vec<Value>,
+    #[serde(default)]
+    pub level_correction: Option<LevelCorrectionProposal>,
 }
 
 pub fn fallback_text_surface(text: &str, surface_id: String) -> Vec<A2uiMessage> {
@@ -294,6 +309,46 @@ pub fn build_validated_surface(
     (plain_summary, vec![msg])
 }
 
+/// Appends a Callout component to the root container of the first createSurface message.
+pub fn append_callout_to_surface(
+    messages: &mut [A2uiMessage],
+    id: &str,
+    title: &str,
+    body: &str,
+    tone: &str,
+) {
+    let Some(first) = messages.first_mut() else {
+        return;
+    };
+    let Some(cs) = first.create_surface.as_mut() else {
+        return;
+    };
+    let root_id = cs.root_id.clone();
+    let callout_id = if cs.components.iter().any(|c| c.get("id").and_then(|v| v.as_str()) == Some(id)) {
+        format!("{id}-{}", cs.components.len())
+    } else {
+        id.to_string()
+    };
+
+    cs.components.push(json!({
+        "id": callout_id,
+        "component": "Callout",
+        "title": title,
+        "body": body,
+        "tone": tone,
+    }));
+
+    if let Some(root_comp) = cs
+        .components
+        .iter_mut()
+        .find(|c| c.get("id").and_then(|v| v.as_str()) == Some(root_id.as_str()))
+    {
+        if let Some(children) = root_comp.get_mut("children").and_then(|v| v.as_array_mut()) {
+            children.push(json!(callout_id));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +364,7 @@ mod tests {
                 json!({"id": "t1", "component": "Text", "text": "Hello", "variant": "body"}),
                 json!({"id": "bad", "component": "ScriptTag", "code": "alert(1)"}),
             ],
+            level_correction: None,
         };
 
         let (summary, msgs) = build_validated_surface(raw, "surf-1".to_string());
@@ -329,6 +385,7 @@ mod tests {
                 json!({"id": "c1", "component": "Callout", "title": "Tip", "body": "Think of ownership like a single key.", "tone": "tip"}),
                 json!({"id": "f1", "component": "Flashcard", "front": "Move", "back": "Transfers ownership"}),
             ],
+            level_correction: None,
         };
 
         let (summary, msgs) = build_validated_surface(raw, "surf-2".to_string());
@@ -348,6 +405,7 @@ mod tests {
             root_id: None,
             data_model: json!({}),
             components: vec![json!({"id": "x", "component": "InvalidWidget"})],
+            level_correction: None,
         };
 
         let (summary, msgs) = build_validated_surface(raw, "surf-3".to_string());

@@ -6,9 +6,12 @@ import type {
   MistakeReviewItem,
   PendingShareInvite,
   PublicLibraryResponse,
+  SuggestTopicImprovementResponse,
   TopicDetail,
   TopicDocumentUploadInput,
+  TopicEditProposal,
   TopicSummary,
+  ApplyTopicImprovementResponse,
 } from '../types';
 
 export const useTopicsStore = defineStore('topics', () => {
@@ -137,6 +140,29 @@ export const useTopicsStore = defineStore('topics', () => {
     return res.topic_id;
   }
 
+  async function suggestTopicImprovement(
+    topicId: string,
+    payload: {
+      prompt: string;
+      history?: { role: string; content: string }[];
+      previous_proposal?: TopicEditProposal | null;
+    },
+  ) {
+    return apiRequest<SuggestTopicImprovementResponse>(`/topics/${topicId}/improve/suggest`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async function applyTopicImprovement(topicId: string, proposal: TopicEditProposal) {
+    const res = await apiRequest<ApplyTopicImprovementResponse>(`/topics/${topicId}/improve/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ proposal }),
+    });
+    await fetchTopic(topicId);
+    return res;
+  }
+
   return {
     topics,
     pendingInvites,
@@ -154,5 +180,7 @@ export const useTopicsStore = defineStore('topics', () => {
     retryUnit,
     generateLevelImage,
     acceptInvite,
+    suggestTopicImprovement,
+    applyTopicImprovement,
   };
 });

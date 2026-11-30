@@ -168,6 +168,14 @@ async fn main() {
             "/api/topics/{id}/publish",
             post(routes::topics::publish_topic),
         )
+        .route(
+            "/api/topics/{id}/improve/suggest",
+            post(routes::topics::suggest_topic_edit),
+        )
+        .route(
+            "/api/topics/{id}/improve/apply",
+            post(routes::topics::apply_topic_edit),
+        )
         // Public Library
         .route("/api/library", get(routes::library::list_public_library))
         .route(

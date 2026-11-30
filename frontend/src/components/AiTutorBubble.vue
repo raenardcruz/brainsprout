@@ -17,7 +17,12 @@ import type { A2uiUserAction } from '../a2ui/types';
 import { apiRequest } from '../api/client';
 import { useAudioStore } from '../stores/audio';
 import { useAuthStore } from '../stores/auth';
-import type { AskTutorResponse, TutorChatTurn, TutorStepContext } from '../types';
+import type {
+  AskTutorResponse,
+  LevelUpdatePayload,
+  TutorChatTurn,
+  TutorStepContext,
+} from '../types';
 
 const props = withDefaults(
   defineProps<{
@@ -38,6 +43,10 @@ const props = withDefaults(
     bottomOffsetClass: 'bottom-5 sm:bottom-6',
   },
 );
+
+const emit = defineEmits<{
+  (e: 'level-updated', payload: LevelUpdatePayload): void;
+}>();
 
 const audio = useAudioStore();
 const auth = useAuthStore();
@@ -173,6 +182,10 @@ async function submitQuestion(questionText: string, userAction?: A2uiUserAction)
       model: res.model,
       timestamp: Date.now(),
     });
+
+    if (res.level_update) {
+      emit('level-updated', res.level_update);
+    }
 
     if (!isOpen.value) {
       unreadReply.value = true;

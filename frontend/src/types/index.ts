@@ -355,10 +355,19 @@ export interface TutorChatTurn {
   timestamp: number;
 }
 
+export interface LevelUpdatePayload {
+  level_id: string;
+  content_json: LevelContentJson;
+  target_kind: 'exercise' | 'concept_card' | string;
+  target_id: string;
+  reason: string;
+}
+
 export interface AskTutorResponse {
   plain_summary: string;
   a2ui_messages: import('../a2ui/types').A2uiMessage[];
   model: string;
+  level_update?: LevelUpdatePayload | null;
 }
 
 export interface PublicTopic {
@@ -393,4 +402,31 @@ export interface TagSummary {
 export interface PublicLibraryResponse {
   topics: PublicTopic[];
   available_tags: TagSummary[];
+}
+
+export interface ProposedChangePreview {
+  scope: 'topic' | 'unit' | 'level' | string;
+  action: 'update' | 'add' | string;
+  target_label: string;
+  details: string[];
+}
+
+export interface TopicEditProposal {
+  summary: string;
+  rationale: string;
+  topic_updates?: Record<string, unknown> | null;
+  unit_edits?: Record<string, unknown>[];
+  level_edits?: Record<string, unknown>[];
+}
+
+export interface SuggestTopicImprovementResponse {
+  proposal: TopicEditProposal;
+  changes: ProposedChangePreview[];
+  model: string;
+}
+
+export interface ApplyTopicImprovementResponse {
+  ok: boolean;
+  summary: string;
+  applied_changes: ProposedChangePreview[];
 }

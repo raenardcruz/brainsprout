@@ -22,6 +22,10 @@ use crate::{
             chat_json_with_context_parts, chat_text_with_context_parts, resolve_runtime_ai_config,
             ChatTurn,
         },
+        level_correction::{
+            audit_correction_anti_cheat, prepare_and_validate_correction, AuditContext,
+            LevelUpdatePayload,
+        },
         prompts::{tutor_system_prompt, TutorContext},
     },
     state::AppState,
@@ -54,6 +58,8 @@ pub struct AskTutorResponse {
     pub plain_summary: String,
     pub a2ui_messages: Vec<A2uiMessage>,
     pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level_update: Option<LevelUpdatePayload>,
 }
 
 fn truncate_chars(input: &str, max_chars: usize) -> String {
@@ -111,8 +117,8 @@ pub fn normalize_chat_turns(history: &[TutorHistoryMessage], question: &str) -> 
 
 fn format_concept_card(card: &ConceptCard) -> String {
     let mut out = format!(
-        "Concept Card: \"{}\"\nBody: {}\nKey Takeaway: {}",
-        card.title, card.body, card.key_takeaway
+        "Concept Card (ID: \"{}\"): \"{}\"\nBody: {}\nKey Takeaway: {}",
+        card.id, card.title, card.body, card.key_takeaway
     );
     if let Some(ref mnemonic) = card.mnemonic {
         if !mnemonic.trim().is_empty() {
@@ -128,6 +134,7 @@ fn format_concept_card(card: &ConceptCard) -> String {
 }
 
 fn format_exercise(ex: &Exercise, checked: bool, user_was_correct: Option<bool>) -> String {
+    let ex_id = ex.id();
     let status_line = if checked {
         match user_was_correct {
             Some(true) => "Learner Status: Already checked and answered CORRECTLY.",
@@ -138,7 +145,7 @@ fn format_exercise(ex: &Exercise, checked: bool, user_was_correct: Option<bool>)
         "Learner Status: Not yet submitted (keep answer hidden unless explicitly asked!)."
     };
 
-    match ex {
+    let body = match ex {
         Exercise::MultipleChoice {
             prompt,
             options,
@@ -262,7 +269,8 @@ fn format_exercise(ex: &Exercise, checked: bool, user_was_correct: Option<bool>)
                 hint.as_deref().unwrap_or("None"),
             )
         }
-    }
+    };
+    format!("Exercise ID: \"{ex_id}\"\n{body}")
 }
 
 pub async fn ask_tutor(
@@ -312,6 +320,7 @@ pub async fn ask_tutor(
     let mut units_outline: Option<String> = None;
     let mut unit_row: Option<UnitRow> = None;
     let mut level_row: Option<LevelRow> = None;
+    let mut level_content_parsed: Option<LevelContentJson> = None;
     let mut stage_concepts_summary: Option<String> = None;
     let mut active_step_block: Option<String> = None;
     let mut spoiler_guard = false;
@@ -366,6 +375,7 @@ pub async fn ask_tutor(
                             Some(format_exercise(ex, checked, req.user_was_correct));
                     }
                 }
+                level_content_parsed = Some(content);
             }
         }
 
@@ -395,6 +405,8 @@ pub async fn ask_tutor(
     let doc_parts = stored_docs_to_gemini_parts(&docs);
     let doc_names: Vec<String> = docs.iter().map(|d| d.filename.clone()).collect();
 
+    let can_edit_level = level_row.is_some() && (topic.creator_id == auth.id || auth.is_admin);
+
     let ctx = TutorContext {
         topic_title: &topic.title,
         topic_description: &topic.description,
@@ -410,6 +422,7 @@ pub async fn ask_tutor(
         stage_concepts_summary,
         active_step_block,
         spoiler_guard,
+        can_edit_level,
     };
 
     let system_prompt = tutor_system_prompt(&ctx);
@@ -425,54 +438,227 @@ pub async fn ask_tutor(
 
     let turns = normalize_chat_turns(&req.history, &final_user_prompt);
     let surface_id = format!("tutor-{}", Uuid::new_v4());
+    let mut level_update: Option<LevelUpdatePayload> = None;
 
-    let (plain_summary, a2ui_messages) = match chat_json_with_context_parts::<LlmA2uiResponse>(
-        &state.http,
-        &ai_cfg.api_key,
-        &ai_cfg.text_model_id,
-        &system_prompt,
-        &turns,
-        &doc_parts,
-    )
-    .await
-    {
-        Ok(llm_resp) => build_validated_surface(llm_resp, surface_id),
-        Err(AppError::ExternalApi(msg)) if msg.contains("invalid A2UI JSON") => {
-            tracing::warn!("Falling back to plain-text A2UI surface: {msg}");
-            let fallback_sys = if doc_names.is_empty() {
-                format!(
-                    "You are Sprout AI, a concise, friendly tutor for \"{}\" ({}). Answer the learner's question clearly in 2-3 short paragraphs without JSON.",
-                    topic.title, topic.difficulty
+    let (mut plain_summary, mut a2ui_messages) =
+        match chat_json_with_context_parts::<LlmA2uiResponse>(
+            &state.http,
+            &ai_cfg.api_key,
+            &ai_cfg.text_model_id,
+            &system_prompt,
+            &turns,
+            &doc_parts,
+        )
+        .await
+        {
+            Ok(mut llm_resp) => {
+                let proposed_correction = llm_resp.level_correction.take();
+                let (mut summary, mut msgs) = build_validated_surface(llm_resp, surface_id);
+
+                if let Some(proposal) = proposed_correction {
+                    if !can_edit_level {
+                        append_callout_to_surface(
+                            &mut msgs,
+                            "warning",
+                            "Level Edit Not Applied",
+                            "Only the topic creator or an admin can save changes to this level.",
+                        );
+                    } else if let (Some(lvl), Some(content)) =
+                        (level_row.as_ref(), level_content_parsed.as_ref())
+                    {
+                        match prepare_and_validate_correction(
+                            content,
+                            &proposal,
+                            req.step_kind.as_deref(),
+                            req.step_id.as_deref(),
+                            req.step_index,
+                        ) {
+                            Ok(corrected) => {
+                                let audit_res = audit_correction_anti_cheat(
+                                    &state.http,
+                                    &ai_cfg.api_key,
+                                    &ai_cfg.text_model_id,
+                                    &doc_parts,
+                                    &AuditContext {
+                                        topic_title: &topic.title,
+                                        topic_description: &topic.description,
+                                        difficulty: &topic.difficulty,
+                                        learning_goal: &topic.learning_goal,
+                                        level_title: &lvl.title,
+                                        document_names: &doc_names,
+                                        user_request: &final_user_prompt,
+                                        step_checked: req.step_checked,
+                                        proposed_reason: &proposal.reason,
+                                        original_item: corrected.original_json(),
+                                        updated_item: corrected.updated_json(),
+                                    },
+                                )
+                                .await;
+
+                                match audit_res {
+                                    Ok(()) => {
+                                        let target_kind = corrected.target_kind().to_string();
+                                        let target_id = corrected.target_id().to_string();
+                                        let updated_snapshot = corrected.updated_json();
+                                        let mut next_content = content.clone();
+                                        corrected.apply_to(&mut next_content);
+                                        let next_content_val = serde_json::to_value(&next_content)
+                                            .map_err(|e| AppError::Internal(e.to_string()))?;
+
+                                        sqlx::query(
+                                            "UPDATE levels SET content_json = $2 WHERE id = $1",
+                                        )
+                                        .bind(lvl.id)
+                                        .bind(&next_content_val)
+                                        .execute(&state.pool)
+                                        .await?;
+
+                                        let _ = sqlx::query(
+                                            "UPDATE topics SET updated_at = NOW() WHERE id = $1",
+                                        )
+                                        .bind(topic_id)
+                                        .execute(&state.pool)
+                                        .await;
+
+                                        if target_kind == "exercise" && !target_id.is_empty() {
+                                            let _ = sqlx::query(
+                                                "UPDATE user_mistake_reviews SET exercise_snapshot = $3 WHERE level_id = $1 AND exercise_id = $2",
+                                            )
+                                            .bind(lvl.id)
+                                            .bind(&target_id)
+                                            .bind(&updated_snapshot)
+                                            .execute(&state.pool)
+                                            .await;
+                                        }
+
+                                        let reason_text = if proposal.reason.trim().is_empty() {
+                                            "Verified and updated this level item.".to_string()
+                                        } else {
+                                            proposal.reason.trim().to_string()
+                                        };
+                                        append_callout_to_surface(
+                                            &mut msgs,
+                                            "takeaway",
+                                            "Level Updated",
+                                            &reason_text,
+                                        );
+                                        if !summary.trim().is_empty() {
+                                            summary.push_str("\n\n");
+                                        }
+                                        summary.push_str(&format!("Level updated: {reason_text}"));
+
+                                        level_update = Some(LevelUpdatePayload {
+                                            level_id: lvl.id,
+                                            content_json: next_content,
+                                            target_kind,
+                                            target_id,
+                                            reason: reason_text,
+                                        });
+                                    }
+                                    Err(reject_reason) => {
+                                        tracing::info!(
+                                            level_id = %lvl.id,
+                                            "Level correction rejected by anti-cheat audit: {reject_reason}"
+                                        );
+                                        append_callout_to_surface(
+                                            &mut msgs,
+                                            "warning",
+                                            "Edit Not Applied",
+                                            &reject_reason,
+                                        );
+                                        if !summary.trim().is_empty() {
+                                            summary.push_str("\n\n");
+                                        }
+                                        summary.push_str(&format!("Edit not applied: {reject_reason}"));
+                                    }
+                                }
+                            }
+                            Err(validation_err) => {
+                                tracing::warn!(
+                                    level_id = %lvl.id,
+                                    "Level correction failed structural validation: {validation_err}"
+                                );
+                                append_callout_to_surface(
+                                    &mut msgs,
+                                    "warning",
+                                    "Edit Not Applied",
+                                    &validation_err,
+                                );
+                            }
+                        }
+                    }
+                }
+
+                (summary, msgs)
+            }
+            Err(AppError::ExternalApi(msg)) if msg.contains("invalid A2UI JSON") => {
+                tracing::warn!("Falling back to plain-text A2UI surface: {msg}");
+                let fallback_sys = if doc_names.is_empty() {
+                    format!(
+                        "You are Sprout AI, a concise, friendly tutor for \"{}\" ({}). Answer the learner's question clearly in 2-3 short paragraphs without JSON.",
+                        topic.title, topic.difficulty
+                    )
+                } else {
+                    format!(
+                        "You are Sprout AI, a concise, friendly tutor for \"{}\" ({}). Answer the learner's question strictly from the attached uploaded document(s) ({}) in 2-3 short paragraphs without JSON.",
+                        topic.title,
+                        topic.difficulty,
+                        doc_names.join(", ")
+                    )
+                };
+                let plain = chat_text_with_context_parts(
+                    &state.http,
+                    &ai_cfg.api_key,
+                    &ai_cfg.text_model_id,
+                    &fallback_sys,
+                    &turns,
+                    &doc_parts,
+                    false,
                 )
-            } else {
-                format!(
-                    "You are Sprout AI, a concise, friendly tutor for \"{}\" ({}). Answer the learner's question strictly from the attached uploaded document(s) ({}) in 2-3 short paragraphs without JSON.",
-                    topic.title,
-                    topic.difficulty,
-                    doc_names.join(", ")
-                )
-            };
-            let plain = chat_text_with_context_parts(
-                &state.http,
-                &ai_cfg.api_key,
-                &ai_cfg.text_model_id,
-                &fallback_sys,
-                &turns,
-                &doc_parts,
-                false,
-            )
-            .await?;
-            let msgs = fallback_text_surface(&plain, surface_id);
-            (plain, msgs)
-        }
-        Err(err) => return Err(err),
-    };
+                .await?;
+                let msgs = fallback_text_surface(&plain, surface_id);
+                (plain, msgs)
+            }
+            Err(err) => return Err(err),
+        };
 
     Ok(Json(AskTutorResponse {
         plain_summary,
         a2ui_messages,
         model: ai_cfg.text_model_id,
+        level_update,
     }))
+}
+
+fn append_callout_to_surface(
+    messages: &mut Vec<A2uiMessage>,
+    tone: &str,
+    title: &str,
+    body: &str,
+) {
+    let callout_id = format!("level-edit-callout-{}", Uuid::new_v4());
+    for msg in messages.iter_mut() {
+        if let Some(ref mut surface) = msg.create_surface {
+            let root_id = surface.root_id.clone();
+            if let Some(root) = surface
+                .components
+                .iter_mut()
+                .find(|c| c.get("id").and_then(|v| v.as_str()) == Some(root_id.as_str()))
+            {
+                if let Some(children) = root.get_mut("children").and_then(|v| v.as_array_mut()) {
+                    children.push(serde_json::Value::String(callout_id.clone()));
+                    surface.components.push(serde_json::json!({
+                        "id": callout_id,
+                        "component": "Callout",
+                        "tone": tone,
+                        "title": title,
+                        "body": body,
+                    }));
+                }
+            }
+            break;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -522,6 +708,7 @@ mod tests {
             stage_concepts_summary: None,
             active_step_block: Some("Question: What happens on s2 = s1?".to_string()),
             spoiler_guard: true,
+            can_edit_level: true,
         };
         let guarded = tutor_system_prompt(&base_ctx);
         assert!(guarded.contains("SPOILER GUARD (ACTIVE)"));

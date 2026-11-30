@@ -19,7 +19,14 @@ import { apiRequest } from '../api/client';
 import { useTopicsStore } from '../stores/topics';
 import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
-import type { ConceptCard, Exercise, LevelDto, SubmitLevelResult, TutorStepContext } from '../types';
+import type {
+  ConceptCard,
+  Exercise,
+  LevelDto,
+  LevelUpdatePayload,
+  SubmitLevelResult,
+  TutorStepContext,
+} from '../types';
 
 type QueueStep =
   | { kind: 'concept'; card: ConceptCard }
@@ -324,6 +331,49 @@ async function triggerImageRetry() {
     generatingImg.value = false;
   }
 }
+
+function handleLevelUpdated(payload: LevelUpdatePayload) {
+  if (!level.value || payload.level_id !== level.value.id) return;
+  level.value = {
+    ...level.value,
+    content_json: payload.content_json,
+  };
+
+  if (topicsStore.currentTopic) {
+    for (const unit of topicsStore.currentTopic.units) {
+      const target = unit.levels.find((l) => l.id === payload.level_id);
+      if (target) {
+        target.content_json = payload.content_json;
+      }
+    }
+  }
+
+  let currentStepUpdated = false;
+  queue.value = queue.value.map((step, idx) => {
+    if (step.kind === 'concept' && payload.target_kind === 'concept_card') {
+      const updatedCard = payload.content_json.concept_cards.find(
+        (c) => c.id === step.card.id,
+      );
+      if (updatedCard) {
+        if (idx === stepIndex.value) currentStepUpdated = true;
+        return { ...step, card: updatedCard };
+      }
+    } else if (step.kind === 'exercise' && payload.target_kind === 'exercise') {
+      const updatedEx = payload.content_json.exercises.find(
+        (e) => e.id === step.exercise.id,
+      );
+      if (updatedEx) {
+        if (idx === stepIndex.value) currentStepUpdated = true;
+        return { ...step, exercise: updatedEx };
+      }
+    }
+    return step;
+  });
+
+  if (currentStepUpdated && !checked.value) {
+    resetInputState();
+  }
+}
 </script>
 
 <template>
@@ -551,6 +601,7 @@ async function triggerImageRetry() {
       :level-title="level.title"
       :step-context="tutorStepContext"
       :bottom-offset-class="tutorBottomOffsetClass"
+      @level-updated="handleLevelUpdated"
     />
   </div>
 </template>
