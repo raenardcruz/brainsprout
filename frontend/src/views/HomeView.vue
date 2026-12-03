@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Sparkles, RotateCcw, Users, Link2, AlertTriangle, Plus, Lock, Paperclip, Compass } from 'lucide-vue-next';
+import { Sparkles, RotateCcw, Users, Link2, AlertTriangle, Plus, Lock, Paperclip, Compass, Pencil, FileJson, Upload, X } from 'lucide-vue-next';
+import { apiRequest } from '../api/client';
 import SproutMascot from '../components/SproutMascot.vue';
 import TopicCard from '../components/TopicCard.vue';
 import CreateTopicModal from '../components/CreateTopicModal.vue';
@@ -89,6 +90,42 @@ function joinByCode() {
   const code = raw.includes('/share/') ? raw.split('/share/').pop() || raw : raw;
   audio.sfx.playClick();
   router.push(`/share/${code.trim()}`);
+}
+
+const importModalOpen = ref(false);
+const importJsonText = ref('');
+const importError = ref('');
+const importingJson = ref(false);
+
+async function onImportFileChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  importJsonText.value = await file.text();
+  input.value = '';
+}
+
+async function submitImportJson() {
+  if (!importJsonText.value.trim() || importingJson.value) return;
+  importingJson.value = true;
+  importError.value = '';
+  try {
+    const parsed = JSON.parse(importJsonText.value);
+    const created = await apiRequest<{ id: string }>('/topics/import-json', {
+      method: 'POST',
+      body: JSON.stringify(parsed),
+    });
+    audio.sfx.playUnitReady();
+    importModalOpen.value = false;
+    importJsonText.value = '';
+    await topicsStore.fetchHomeData();
+    router.push(`/topics/${created.id}/edit`);
+  } catch (err) {
+    importError.value =
+      err instanceof Error ? err.message : 'Invalid Unified Topic JSON or import failed';
+  } finally {
+    importingJson.value = false;
+  }
 }
 </script>
 
@@ -223,6 +260,24 @@ function joinByCode() {
               Browse Library
             </RouterLink>
           </form>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <RouterLink
+              to="/studio/new"
+              @click="audio.sfx.playClick()"
+              class="btn-3d btn-white px-4 py-2 text-xs"
+            >
+              <Pencil class="w-3.5 h-3.5 text-[#10B981]" />
+              Create Manually in Studio
+            </RouterLink>
+            <button
+              type="button"
+              @click="importModalOpen = true; importError = ''; audio.sfx.playClick()"
+              class="btn-3d btn-white px-4 py-2 text-xs"
+            >
+              <FileJson class="w-3.5 h-3.5 text-amber-600" />
+              Import Topic JSON
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -279,7 +334,7 @@ function joinByCode() {
     </section>
 
     <!-- My Topics -->
-    <section v-if="auth.canUseAi || myTopics.length > 0" class="space-y-4">
+    <section class="space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h2 class="font-display text-2xl font-bold text-[#1E293B]">
           My Learning Paths ({{ myTopics.length }})
@@ -298,13 +353,29 @@ function joinByCode() {
             </div>
             <button type="submit" class="btn-3d btn-white px-3 py-2 text-xs shrink-0">Join</button>
           </form>
+          <RouterLink
+            to="/studio/new"
+            @click="audio.sfx.playClick()"
+            class="btn-3d btn-white px-3.5 py-2 text-xs shrink-0"
+          >
+            <Pencil class="w-3.5 h-3.5 text-[#10B981]" />
+            Create Manually
+          </RouterLink>
+          <button
+            type="button"
+            @click="importModalOpen = true; importError = ''; audio.sfx.playClick()"
+            class="btn-3d btn-white px-3.5 py-2 text-xs shrink-0"
+          >
+            <FileJson class="w-3.5 h-3.5 text-amber-600" />
+            Import JSON
+          </button>
           <button
             v-if="auth.canUseAi"
             @click="openCreate('')"
             class="btn-3d btn-green px-4 py-2 text-xs shrink-0"
           >
             <Plus class="w-4 h-4" />
-            New Topic
+            AI Topic
           </button>
         </div>
       </div>
@@ -389,5 +460,59 @@ function joinByCode() {
       :is-public="shareTarget?.is_public"
       @close="shareTarget = null"
     />
+
+    <!-- Import Unified Topic JSON Modal -->
+    <div
+      v-if="importModalOpen"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+      @click.self="importModalOpen = false"
+    >
+      <div class="card-chunky w-full max-w-xl p-5 sm:p-6 space-y-4 bg-white">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h3 class="font-display text-xl font-bold text-[#1E293B]">📥 Import Unified Topic JSON</h3>
+            <p class="text-xs font-bold text-gray-500">
+              Creates a course usable in both Quest Path & 3D Archipelago and opens it in Studio.
+            </p>
+          </div>
+          <button @click="importModalOpen = false" class="p-1.5 rounded-xl hover:bg-gray-100 text-gray-400 cursor-pointer">
+            <X class="w-5 h-5" />
+          </button>
+        </div>
+
+        <div v-if="importError" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+          {{ importError }}
+        </div>
+
+        <div class="flex justify-end">
+          <label class="btn-3d btn-white px-3 py-1.5 text-xs cursor-pointer">
+            <Upload class="w-3.5 h-3.5" />
+            Choose .json File
+            <input type="file" accept=".json,application/json" @change="onImportFileChange" class="hidden" />
+          </label>
+        </div>
+
+        <textarea
+          v-model="importJsonText"
+          rows="9"
+          spellcheck="false"
+          placeholder='{ "schema_version": 2, "title": "...", "biome": "meadow", "units": [...] }'
+          class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-mono text-xs bg-slate-50"
+        />
+
+        <div class="flex justify-end gap-2">
+          <button @click="importModalOpen = false" class="btn-3d btn-white px-4 py-2 text-xs">
+            Cancel
+          </button>
+          <button
+            @click="submitImportJson"
+            :disabled="!importJsonText.trim() || importingJson"
+            class="btn-3d btn-green px-5 py-2 text-xs"
+          >
+            {{ importingJson ? 'Importing...' : 'Import Course' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

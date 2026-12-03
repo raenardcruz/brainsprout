@@ -13,6 +13,7 @@ import {
 } from 'lucide-vue-next';
 import type { GuidedActivityExercise } from '../../types';
 import { useAudioStore } from '../../stores/audio';
+import MediaAttachmentView from '../blocks/MediaAttachmentView.vue';
 
 const props = defineProps<{
   exercise: GuidedActivityExercise;
@@ -125,6 +126,7 @@ async function copyStarterCode() {
     <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">
       {{ exercise.prompt }}
     </h2>
+    <MediaAttachmentView v-if="exercise.media" :media="exercise.media" />
 
     <!-- Main Instructions Card -->
     <div class="card-chunky p-4 sm:p-5 space-y-4">

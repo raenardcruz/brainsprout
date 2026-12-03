@@ -1194,6 +1194,10 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             activity_mode: "hybrid".to_string(),
+            biome: "meadow".to_string(),
+            source_type: "ai".to_string(),
+            quality_score: None,
+            quality_report: None,
         }
     }
 
@@ -1205,9 +1209,13 @@ mod tests {
             title: "Ownership".to_string(),
             description: "Memory ownership".to_string(),
             color_theme: "green".to_string(),
+            building_type: "hut".to_string(),
             learning_objectives: json!(["Understand moves"]),
             generation_status: "ready".to_string(),
+            generation_stage: "ready".to_string(),
             generation_error: None,
+            quality_score: None,
+            quality_report: None,
             created_at: Utc::now(),
         }
     }
@@ -1221,6 +1229,7 @@ mod tests {
             title: "Borrowing".to_string(),
             subtitle: "References".to_string(),
             level_type: "concept".to_string(),
+            difficulty: "easy".to_string(),
             xp_reward: 25,
             needs_image: false,
             image_prompt: None,
@@ -1267,6 +1276,7 @@ mod tests {
                         key_takeaway: "No aliasing with mutability.".to_string(),
                         mnemonic: None,
                         example: None,
+                        blocks: vec![],
                     }],
                     exercises: vec![Exercise::MultipleChoice {
                         id: String::new(),
@@ -1276,6 +1286,7 @@ mod tests {
                         explanation: "Shared refs are Copy.".to_string(),
                         misconception_note: String::new(),
                         hint: None,
+                        media: None,
                     }],
                 }),
             }],

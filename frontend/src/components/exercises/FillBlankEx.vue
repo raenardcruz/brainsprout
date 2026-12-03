@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { FillBlankExercise } from '../../types';
 import { useAudioStore } from '../../stores/audio';
+import MediaAttachmentView from '../blocks/MediaAttachmentView.vue';
 
 const props = defineProps<{
   exercise: FillBlankExercise;
@@ -59,6 +60,7 @@ function isWordUsed(word: string): boolean {
 <template>
   <div class="space-y-5 sm:space-y-6">
     <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
+    <MediaAttachmentView v-if="exercise.media" :media="exercise.media" />
 
     <!-- Sentence with interactive blanks -->
     <div class="card-chunky p-4 sm:p-6 text-base sm:text-lg font-bold leading-loose flex flex-wrap items-center gap-2">

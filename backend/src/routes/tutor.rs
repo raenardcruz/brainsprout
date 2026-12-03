@@ -17,6 +17,8 @@ use crate::{
         topic::{LevelRow, TopicDocumentRow, TopicRow, UnitRow},
     },
     services::{
+        ai_pipeline::{deterministic_injection_check, guard_tutor_input},
+        ai_rate_limit::AiActionKind,
         documents::stored_docs_to_gemini_parts,
         gemini::{
             chat_json_with_context_parts, chat_text_with_context_parts, resolve_runtime_ai_config,
@@ -40,6 +42,8 @@ pub struct TutorHistoryMessage {
 #[derive(Debug, Deserialize)]
 pub struct AskTutorRequest {
     pub level_id: Option<Uuid>,
+    #[serde(default)]
+    pub unit_id: Option<Uuid>,
     pub step_kind: Option<String>, // "topic" | "concept" | "exercise" | "review"
     pub step_id: Option<String>,
     pub step_index: Option<usize>,
@@ -286,7 +290,7 @@ pub async fn ask_tutor(
                 "Question must be 2000 characters or fewer".to_string(),
             ));
         }
-        raw_question
+        raw_question.clone()
     } else if let Some(ref action) = req.user_action {
         format!("Action triggered: {}", action.name)
     } else {
@@ -309,6 +313,11 @@ pub async fn ask_tutor(
         ));
     }
 
+    state
+        .ai_rate_limiter
+        .check_and_record(auth.id, auth.is_admin, AiActionKind::TutorChat)
+        .await?;
+
     let topic: TopicRow = sqlx::query_as("SELECT * FROM topics WHERE id = $1")
         .bind(topic_id)
         .fetch_optional(&state.pool)
@@ -316,6 +325,100 @@ pub async fn ask_tutor(
         .ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
 
     let ai_cfg = resolve_runtime_ai_config(&state).await?;
+
+    let docs: Vec<TopicDocumentRow> = sqlx::query_as(
+        "SELECT * FROM topic_documents WHERE topic_id = $1 ORDER BY created_at ASC",
+    )
+    .bind(topic_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let doc_parts = stored_docs_to_gemini_parts(&docs);
+    let doc_names: Vec<String> = docs.iter().map(|d| d.filename.clone()).collect();
+
+    // Guard check: always run deterministic injection check; run AI topic-relevance guard on free-text questions
+    let action_prompt_text = req
+        .user_action
+        .as_ref()
+        .and_then(|a| a.context.get("prompt").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    if let Err(reason) = deterministic_injection_check(&effective_question)
+        .and_then(|()| deterministic_injection_check(action_prompt_text))
+    {
+        let surface_id = format!("tutor-guard-{}", Uuid::new_v4());
+        let msgs = vec![A2uiMessage::create_surface(
+            surface_id,
+            "root".to_string(),
+            serde_json::json!({}),
+            vec![
+                serde_json::json!({
+                    "id": "root",
+                    "component": "Column",
+                    "gap": "md",
+                    "children": ["guard-callout"]
+                }),
+                serde_json::json!({
+                    "id": "guard-callout",
+                    "component": "Callout",
+                    "tone": "warning",
+                    "title": "Topic & Safety Guard",
+                    "body": reason
+                }),
+            ],
+        )];
+        return Ok(Json(AskTutorResponse {
+            plain_summary: reason,
+            a2ui_messages: msgs,
+            model: ai_cfg.text_model_id,
+            level_update: None,
+        }));
+    }
+
+    if !raw_question.is_empty() {
+        match guard_tutor_input(
+            &state.http,
+            &ai_cfg,
+            &topic.title,
+            &topic.description,
+            &doc_names,
+            &raw_question,
+        )
+        .await
+        {
+            Ok(verdict) if !verdict.allowed => {
+                let surface_id = format!("tutor-guard-{}", Uuid::new_v4());
+                let msgs = vec![A2uiMessage::create_surface(
+                    surface_id,
+                    "root".to_string(),
+                    serde_json::json!({}),
+                    vec![
+                        serde_json::json!({
+                            "id": "root",
+                            "component": "Column",
+                            "gap": "md",
+                            "children": ["guard-callout"]
+                        }),
+                        serde_json::json!({
+                            "id": "guard-callout",
+                            "component": "Callout",
+                            "tone": "warning",
+                            "title": "Let's Stay on Topic",
+                            "body": verdict.reason
+                        }),
+                    ],
+                )];
+                return Ok(Json(AskTutorResponse {
+                    plain_summary: verdict.reason,
+                    a2ui_messages: msgs,
+                    model: ai_cfg.text_model_id,
+                    level_update: None,
+                }));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!("Tutor guard check unavailable, continuing with prompt guardrails: {err}");
+            }
+        }
+    }
 
     let mut units_outline: Option<String> = None;
     let mut unit_row: Option<UnitRow> = None;
@@ -381,6 +484,35 @@ pub async fn ask_tutor(
 
         unit_row = unit;
         level_row = Some(lvl);
+    } else if let Some(unit_id) = req.unit_id {
+        let unit: Option<UnitRow> =
+            sqlx::query_as("SELECT * FROM units WHERE id = $1 AND topic_id = $2")
+                .bind(unit_id)
+                .bind(topic_id)
+                .fetch_optional(&state.pool)
+                .await?;
+        if let Some(ref u) = unit {
+            let unit_levels: Vec<LevelRow> = sqlx::query_as(
+                "SELECT * FROM levels WHERE unit_id = $1 ORDER BY order_index ASC",
+            )
+            .bind(u.id)
+            .fetch_all(&state.pool)
+            .await?;
+            let mut summary_lines = Vec::new();
+            for lv in &unit_levels {
+                if let Some(ref val) = lv.content_json {
+                    if let Ok(content) = serde_json::from_value::<LevelContentJson>(val.clone()) {
+                        for c in content.concept_cards {
+                            summary_lines.push(format!("- {}: {}", c.title, c.key_takeaway));
+                        }
+                    }
+                }
+            }
+            if !summary_lines.is_empty() {
+                stage_concepts_summary = Some(summary_lines.join("\n"));
+            }
+        }
+        unit_row = unit;
     } else {
         let units: Vec<UnitRow> =
             sqlx::query_as("SELECT * FROM units WHERE topic_id = $1 ORDER BY order_index ASC")
@@ -396,14 +528,6 @@ pub async fn ask_tutor(
             units_outline = Some(outline);
         }
     }
-
-    let docs: Vec<TopicDocumentRow> =
-        sqlx::query_as("SELECT * FROM topic_documents WHERE topic_id = $1 ORDER BY created_at ASC")
-            .bind(topic_id)
-            .fetch_all(&state.pool)
-            .await?;
-    let doc_parts = stored_docs_to_gemini_parts(&docs);
-    let doc_names: Vec<String> = docs.iter().map(|d| d.filename.clone()).collect();
 
     let can_edit_level = level_row.is_some() && (topic.creator_id == auth.id || auth.is_admin);
 

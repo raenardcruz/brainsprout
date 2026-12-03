@@ -7,6 +7,7 @@ pub struct AppConfig {
     pub jwt_secret: String,
     pub app_encryption_key: String,
     pub images_dir: String,
+    pub storage_dir: String,
     pub frontend_origin: String,
     pub gemini_api_key_fallback: Option<String>,
     pub admin_username: Option<String>,
@@ -30,6 +31,13 @@ impl AppConfig {
         let app_encryption_key = env::var("APP_ENCRYPTION_KEY")
             .unwrap_or_else(|_| "brainsprout-dev-aes-key-change-in-prod".to_string());
         let images_dir = env::var("IMAGES_DIR").unwrap_or_else(|_| "./storage/images".to_string());
+        let storage_dir = env::var("STORAGE_DIR").unwrap_or_else(|_| {
+            std::path::Path::new(&images_dir)
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "./storage".to_string())
+        });
         let frontend_origin =
             env::var("FRONTEND_ORIGIN").unwrap_or_else(|_| "http://localhost:5173".to_string());
 
@@ -46,6 +54,7 @@ impl AppConfig {
             jwt_secret,
             app_encryption_key,
             images_dir,
+            storage_dir,
             frontend_origin,
             gemini_api_key_fallback,
             admin_username,

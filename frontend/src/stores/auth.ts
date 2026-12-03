@@ -15,7 +15,12 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const profile = await apiRequest<UserProfile>('/auth/me');
       user.value = profile;
-      useAudioStore().syncFromUser(profile.sound_enabled, profile.sound_volume);
+      useAudioStore().syncFromUser(
+        profile.sound_enabled,
+        profile.sound_volume,
+        profile.bgm_enabled,
+        profile.bgm_volume,
+      );
       return profile;
     } catch {
       user.value = null;
@@ -32,7 +37,12 @@ export const useAuthStore = defineStore('auth', () => {
     });
     user.value = profile;
     initialized.value = true;
-    useAudioStore().syncFromUser(profile.sound_enabled, profile.sound_volume);
+    useAudioStore().syncFromUser(
+      profile.sound_enabled,
+      profile.sound_volume,
+      profile.bgm_enabled,
+      profile.bgm_volume,
+    );
     return profile;
   }
 
@@ -48,12 +58,18 @@ export const useAuthStore = defineStore('auth', () => {
     });
     user.value = profile;
     initialized.value = true;
-    useAudioStore().syncFromUser(profile.sound_enabled, profile.sound_volume);
+    useAudioStore().syncFromUser(
+      profile.sound_enabled,
+      profile.sound_volume,
+      profile.bgm_enabled,
+      profile.bgm_volume,
+    );
     return profile;
   }
 
   async function logout() {
     await apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
+    useAudioStore().sfx.stopBgm();
     user.value = null;
   }
 

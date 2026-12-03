@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted } from 'vue';
 import type { MultipleChoiceExercise } from '../../types';
 import { useAudioStore } from '../../stores/audio';
+import MediaAttachmentView from '../blocks/MediaAttachmentView.vue';
 
 const props = defineProps<{
   exercise: MultipleChoiceExercise;
@@ -36,6 +37,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 <template>
   <div class="space-y-4">
     <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
+    <MediaAttachmentView v-if="exercise.media" :media="exercise.media" />
     <p v-if="exercise.hint && !checked" class="text-xs font-bold text-sky-600">
       Hint: {{ exercise.hint }}
     </p>

@@ -1,6 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Share2, Trash2, Play, Sparkles, RotateCcw, Trophy, FileText, Globe, Hash } from 'lucide-vue-next';
+import {
+  Share2,
+  Trash2,
+  Play,
+  Sparkles,
+  RotateCcw,
+  Trophy,
+  FileText,
+  Globe,
+  Hash,
+  Mountain,
+  Pencil,
+} from 'lucide-vue-next';
+import { useAudioStore } from '../stores/audio';
 import type { TopicSummary } from '../types';
 
 const props = defineProps<{
@@ -13,9 +26,24 @@ const emit = defineEmits<{
   (e: 'delete', topic: TopicSummary): void;
 }>();
 
+const audio = useAudioStore();
+
 const pct = computed(() => {
   if (!props.topic.total_levels) return 0;
   return Math.min(100, Math.round((props.topic.levels_completed / props.topic.total_levels) * 100));
+});
+
+const biomeBadge = computed(() => {
+  switch (props.topic.biome) {
+    case 'autumn':
+      return '🍂 Autumn';
+    case 'tropical':
+      return '🌴 Tropical';
+    case 'alpine':
+      return '🏔️ Alpine';
+    default:
+      return '🌿 Meadow';
+  }
 });
 </script>
 
@@ -52,10 +80,18 @@ const pct = computed(() => {
                 Shared by @{{ topic.creator_username }}
               </span>
             </div>
-            <div class="flex items-center gap-2 mt-0.5 text-xs font-bold text-gray-500 capitalize">
+            <div class="flex items-center gap-2 mt-0.5 text-xs font-bold text-gray-500 capitalize flex-wrap">
               <span>{{ topic.difficulty }}</span>
               <span>•</span>
-              <span>{{ topic.ready_units }}/{{ topic.total_units }} units ready</span>
+              <span>{{ biomeBadge }}</span>
+              <span>•</span>
+              <span>{{ topic.ready_units }}/{{ topic.total_units }} units</span>
+              <span
+                v-if="topic.source_type === 'manual' || topic.source_type === 'imported'"
+                class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 text-[10px] font-extrabold uppercase"
+              >
+                {{ topic.source_type }}
+              </span>
             </div>
           </div>
         </div>
@@ -139,13 +175,36 @@ const pct = computed(() => {
         </div>
       </div>
 
-      <button
-        @click="emit('open', topic.id)"
-        class="btn-3d btn-green w-full py-2.5 text-sm"
-      >
-        <Play class="w-4 h-4 fill-current" />
-        {{ topic.levels_completed > 0 ? 'Continue Path' : 'Start Learning' }}
-      </button>
+      <div class="flex flex-wrap gap-2">
+        <button
+          @click="emit('open', topic.id)"
+          class="btn-3d btn-green flex-1 min-w-[130px] py-2.5 text-xs sm:text-sm"
+        >
+          <Play class="w-4 h-4 fill-current" />
+          {{ topic.levels_completed > 0 ? 'Continue Quest' : 'Quest Path' }}
+        </button>
+
+        <RouterLink
+          :to="`/topics/${topic.id}/island`"
+          @click="audio.sfx.playSail()"
+          class="btn-3d btn-blue px-3 py-2.5 text-xs sm:text-sm"
+          title="Explore this topic as a 3D Island"
+        >
+          <Mountain class="w-4 h-4" />
+          <span>3D Island</span>
+        </RouterLink>
+
+        <RouterLink
+          v-if="topic.role === 'owner'"
+          :to="`/topics/${topic.id}/edit`"
+          @click="audio.sfx.playClick()"
+          class="btn-3d btn-white px-3 py-2.5 text-xs"
+          title="Edit lessons in Visual Studio"
+        >
+          <Pencil class="w-3.5 h-3.5 text-gray-600" />
+          <span>Studio</span>
+        </RouterLink>
+      </div>
     </div>
   </div>
 </template>

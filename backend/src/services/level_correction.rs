@@ -132,16 +132,7 @@ fn has_unique_non_empty(items: &[String]) -> Result<(), String> {
 }
 
 pub fn validate_concept_card(card: &ConceptCard) -> Result<(), String> {
-    if card.title.trim().is_empty() {
-        return Err("Concept card title cannot be empty".to_string());
-    }
-    if card.body.trim().is_empty() {
-        return Err("Concept card body cannot be empty".to_string());
-    }
-    if card.key_takeaway.trim().is_empty() {
-        return Err("Concept card key_takeaway cannot be empty".to_string());
-    }
-    Ok(())
+    crate::models::curriculum::validate_concept_card(card)
 }
 
 pub fn validate_exercise(ex: &Exercise) -> Result<(), String> {
@@ -494,6 +485,7 @@ mod tests {
                 key_takeaway: "One owner at a time.".to_string(),
                 mnemonic: None,
                 example: None,
+                blocks: vec![],
             }],
             exercises: vec![
                 Exercise::MultipleChoice {
@@ -508,6 +500,7 @@ mod tests {
                     explanation: "String does not implement Copy.".to_string(),
                     misconception_note: String::new(),
                     hint: None,
+                    media: None,
                 },
                 Exercise::FillBlank {
                     id: "ex2".to_string(),
@@ -518,6 +511,7 @@ mod tests {
                     explanation: String::new(),
                     misconception_note: String::new(),
                     hint: None,
+                    media: None,
                 },
             ],
         }

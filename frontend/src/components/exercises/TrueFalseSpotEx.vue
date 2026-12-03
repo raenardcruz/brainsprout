@@ -2,6 +2,7 @@
 import { CheckCircle2, XCircle } from 'lucide-vue-next';
 import type { TrueFalseSpotExercise } from '../../types';
 import { useAudioStore } from '../../stores/audio';
+import MediaAttachmentView from '../blocks/MediaAttachmentView.vue';
 
 const props = defineProps<{
   exercise: TrueFalseSpotExercise;
@@ -25,6 +26,7 @@ function choose(val: boolean) {
 <template>
   <div class="space-y-5">
     <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
+    <MediaAttachmentView v-if="exercise.media" :media="exercise.media" />
 
     <div class="card-chunky p-4 sm:p-6 text-base sm:text-lg font-bold text-[#1E293B] leading-relaxed bg-amber-50/40">
       “{{ exercise.statement }}”

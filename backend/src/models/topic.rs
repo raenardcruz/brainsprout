@@ -25,6 +25,8 @@ pub struct CreateTopicRequest {
     #[serde(default)]
     pub is_public: Option<bool>,
     #[serde(default)]
+    pub biome: Option<String>,
+    #[serde(default)]
     pub documents: Vec<CreateTopicDocumentInput>,
 }
 
@@ -77,6 +79,10 @@ pub struct TopicRow {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub activity_mode: String,
+    pub biome: String,
+    pub source_type: String,
+    pub quality_score: Option<i32>,
+    pub quality_report: Option<Value>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
@@ -87,9 +93,13 @@ pub struct UnitRow {
     pub title: String,
     pub description: String,
     pub color_theme: String,
+    pub building_type: String,
     pub learning_objectives: Value,
     pub generation_status: String,
+    pub generation_stage: String,
     pub generation_error: Option<String>,
+    pub quality_score: Option<i32>,
+    pub quality_report: Option<Value>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -102,6 +112,7 @@ pub struct LevelRow {
     pub title: String,
     pub subtitle: String,
     pub level_type: String,
+    pub difficulty: String,
     pub xp_reward: i32,
     pub needs_image: bool,
     pub image_prompt: Option<String>,
@@ -125,8 +136,12 @@ pub struct TopicSummaryDto {
     pub accent_color: String,
     pub learning_goal: String,
     pub activity_mode: String,
+    pub biome: String,
+    pub source_type: String,
     pub document_count: i64,
     pub generation_status: String,
+    pub quality_score: Option<i32>,
+    pub quality_report: Option<Value>,
     pub share_code: String,
     pub share_link_enabled: bool,
     pub is_public: bool,
@@ -138,6 +153,9 @@ pub struct TopicSummaryDto {
     pub levels_completed: i32,
     pub total_xp: i32,
     pub total_score: i32,
+    pub island_wood: i32,
+    pub island_stone: i32,
+    pub island_shields: i32,
     pub due_mistakes_count: i64,
     pub last_played_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -151,6 +169,7 @@ pub struct LevelWithProgressDto {
     pub title: String,
     pub subtitle: String,
     pub level_type: String,
+    pub difficulty: String,
     pub xp_reward: i32,
     pub needs_image: bool,
     pub image_prompt: Option<String>,
@@ -164,6 +183,7 @@ pub struct LevelWithProgressDto {
     pub stars: i32,
     pub xp_earned: i32,
     pub attempts: i32,
+    pub island_reward_claimed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -173,9 +193,13 @@ pub struct UnitWithLevelsDto {
     pub title: String,
     pub description: String,
     pub color_theme: String,
+    pub building_type: String,
     pub learning_objectives: Value,
     pub generation_status: String,
+    pub generation_stage: String,
     pub generation_error: Option<String>,
+    pub quality_score: Option<i32>,
+    pub quality_report: Option<Value>,
     pub levels: Vec<LevelWithProgressDto>,
 }
 
@@ -193,7 +217,11 @@ pub struct TopicDetailDto {
     pub accent_color: String,
     pub learning_goal: String,
     pub activity_mode: String,
+    pub biome: String,
+    pub source_type: String,
     pub generation_status: String,
+    pub quality_score: Option<i32>,
+    pub quality_report: Option<Value>,
     pub share_code: String,
     pub share_link_enabled: bool,
     pub is_public: bool,
@@ -202,6 +230,9 @@ pub struct TopicDetailDto {
     pub enrollment_xp: i32,
     pub enrollment_score: i32,
     pub levels_completed: i32,
+    pub island_wood: i32,
+    pub island_stone: i32,
+    pub island_shields: i32,
     pub due_mistakes_count: i64,
     pub documents: Vec<TopicDocumentMetaDto>,
     pub units: Vec<UnitWithLevelsDto>,
@@ -226,6 +257,14 @@ pub struct SubmitLevelResponse {
     pub longest_streak: i32,
     pub hearts: i32,
     pub queued_mistakes: usize,
+    pub wood_reward: i32,
+    pub stone_reward: i32,
+    pub shield_reward: i32,
+    pub reward_newly_claimed: bool,
+    pub unit_completed: bool,
+    pub island_wood: i32,
+    pub island_stone: i32,
+    pub island_shields: i32,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
@@ -269,6 +308,7 @@ pub struct PublicTopicDto {
     pub accent_color: String,
     pub learning_goal: String,
     pub activity_mode: String,
+    pub biome: String,
     pub document_count: i64,
     pub generation_status: String,
     pub total_units: i64,

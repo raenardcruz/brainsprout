@@ -167,11 +167,24 @@ pub async fn update_preferences(
     let daily_xp_goal = req.daily_xp_goal.unwrap_or(current.daily_xp_goal).clamp(10, 500);
     let sound_enabled = req.sound_enabled.unwrap_or(current.sound_enabled);
     let sound_volume = req.sound_volume.unwrap_or(current.sound_volume).clamp(0.0, 1.0);
+    let bgm_enabled = req.bgm_enabled.unwrap_or(current.bgm_enabled);
+    let bgm_volume = req.bgm_volume.unwrap_or(current.bgm_volume).clamp(0.0, 1.0);
+    let preferred_game_mode = match req.preferred_game_mode.as_deref() {
+        Some("island") => "island".to_string(),
+        Some("quest") => "quest".to_string(),
+        _ => current.preferred_game_mode,
+    };
 
     let updated: UserRow = sqlx::query_as(
         r#"
         UPDATE users
-        SET display_name = $2, daily_xp_goal = $3, sound_enabled = $4, sound_volume = $5
+        SET display_name = $2,
+            daily_xp_goal = $3,
+            sound_enabled = $4,
+            sound_volume = $5,
+            bgm_enabled = $6,
+            bgm_volume = $7,
+            preferred_game_mode = $8
         WHERE id = $1
         RETURNING *
         "#,
@@ -181,6 +194,9 @@ pub async fn update_preferences(
     .bind(daily_xp_goal)
     .bind(sound_enabled)
     .bind(sound_volume)
+    .bind(bgm_enabled)
+    .bind(bgm_volume)
+    .bind(&preferred_game_mode)
     .fetch_one(&state.pool)
     .await?;
 

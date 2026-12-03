@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import {
   Sparkles,
   X,
@@ -9,11 +9,16 @@ import {
   CheckCircle2,
   Hash,
   Globe,
+  ShieldCheck,
+  Loader2,
+  AlertTriangle,
+  XCircle,
+  ArrowLeft,
 } from 'lucide-vue-next';
 import SproutMascot from './SproutMascot.vue';
 import { useTopicsStore } from '../stores/topics';
 import { useAudioStore } from '../stores/audio';
-import type { ActivityMode, TopicDocumentUploadInput } from '../types';
+import type { ActivityMode, GenerationJobSnapshot, TopicDocumentUploadInput } from '../types';
 
 const MAX_FILES = 5;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -49,6 +54,19 @@ const isDragging = ref(false);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const loading = ref(false);
 const errorMsg = ref('');
+const jobSnapshot = ref<GenerationJobSnapshot | null>(null);
+let pollTimer: number | null = null;
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
+onUnmounted(() => {
+  stopPolling();
+});
 
 const activityOptions: { value: ActivityMode; label: string; hint: string }[] = [
   {
@@ -76,6 +94,9 @@ watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
+      stopPolling();
+      jobSnapshot.value = null;
+      loading.value = false;
       prompt.value = props.initialPrompt || '';
       tags.value = [];
       tagInput.value = '';
@@ -85,6 +106,8 @@ watch(
         addFiles(props.initialFiles);
       }
       errorMsg.value = '';
+    } else {
+      stopPolling();
     }
   },
 );
@@ -184,6 +207,54 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+function backToEdit() {
+  stopPolling();
+  loading.value = false;
+  jobSnapshot.value = null;
+}
+
+function formatElapsed(ms: number | null): string {
+  if (ms == null) return '';
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+async function pollJob(jobId: string) {
+  try {
+    const snap = await topicsStore.getTopicGenerationJob(jobId);
+    jobSnapshot.value = snap;
+
+    if (snap.status === 'completed' && snap.topic_id) {
+      stopPolling();
+      audio.sfx.playUnitReady();
+      await topicsStore.fetchHomeData();
+      window.setTimeout(() => {
+        const tid = snap.topic_id!;
+        loading.value = false;
+        jobSnapshot.value = null;
+        emit('created', tid);
+      }, 600);
+      return;
+    }
+
+    if (snap.status === 'failed') {
+      stopPolling();
+      audio.sfx.playWrong();
+      return;
+    }
+
+    pollTimer = window.setTimeout(() => {
+      void pollJob(jobId);
+    }, 900);
+  } catch (err) {
+    stopPolling();
+    audio.sfx.playWrong();
+    errorMsg.value = err instanceof Error ? err.message : 'Lost connection while tracking progress';
+    loading.value = false;
+    jobSnapshot.value = null;
+  }
+}
+
 async function submit() {
   const cleanPrompt = prompt.value.trim();
   if (attachedFiles.value.length === 0 && cleanPrompt.length < 3) {
@@ -193,8 +264,10 @@ async function submit() {
   }
 
   audio.sfx.playClick();
+  stopPolling();
   loading.value = true;
   errorMsg.value = '';
+  jobSnapshot.value = null;
   try {
     const documents: TopicDocumentUploadInput[] = await Promise.all(
       attachedFiles.value.map(async (file) => ({
@@ -208,7 +281,7 @@ async function submit() {
       addTagsFromInput();
     }
 
-    const created = await topicsStore.createTopic({
+    const initial = await topicsStore.startTopicGenerationJob({
       prompt: cleanPrompt,
       difficulty: difficulty.value,
       learning_goal: learningGoal.value.trim() || 'Deep understanding and long-term recall',
@@ -218,13 +291,15 @@ async function submit() {
       is_public: isPublic.value,
       documents,
     });
-    audio.sfx.playUnitReady();
-    emit('created', created.id);
+    jobSnapshot.value = initial;
+    pollTimer = window.setTimeout(() => {
+      void pollJob(initial.job_id);
+    }, 850);
   } catch (err) {
     audio.sfx.playWrong();
-    errorMsg.value = err instanceof Error ? err.message : 'Failed to generate course';
-  } finally {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to start course generation';
     loading.value = false;
+    jobSnapshot.value = null;
   }
 }
 </script>
@@ -236,35 +311,149 @@ async function submit() {
   >
     <div class="card-chunky w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 sm:p-6 relative">
       <button
-        v-if="!loading"
-        @click="emit('close')"
+        v-if="!loading || jobSnapshot?.status === 'failed'"
+        @click="backToEdit(); emit('close')"
         class="absolute top-4 right-4 p-2 rounded-xl hover:bg-gray-100 text-gray-400 cursor-pointer"
       >
         <X class="w-5 h-5" />
       </button>
 
-      <div v-if="loading" class="py-8 text-center space-y-4">
-        <div class="flex justify-center">
-          <SproutMascot mood="thinking" :size="108" />
+      <div v-if="loading" class="py-4 space-y-5">
+        <div class="flex items-center gap-3.5">
+          <SproutMascot
+            :mood="jobSnapshot?.status === 'failed' ? 'encouraging' : jobSnapshot?.status === 'completed' ? 'celebrating' : 'thinking'"
+            :size="72"
+            class="shrink-0"
+          />
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="font-display text-xl font-bold text-[#1E293B]">
+                {{
+                  jobSnapshot?.status === 'failed'
+                    ? 'Generation Stopped'
+                    : jobSnapshot?.status === 'completed'
+                      ? 'Course Ready!'
+                      : attachedFiles.length > 0
+                        ? 'Studying Your Files...'
+                        : 'Crafting Your Quest...'
+                }}
+              </h3>
+              <span
+                class="text-xs font-extrabold px-2.5 py-1 rounded-full shrink-0"
+                :class="
+                  jobSnapshot?.status === 'failed'
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-emerald-100 text-[#065F46]'
+                "
+              >
+                {{ jobSnapshot?.progress_percent ?? 8 }}%
+              </span>
+            </div>
+            <p class="text-xs font-semibold text-gray-500 mt-0.5">
+              Guard · Learn · Review · Score pipeline
+            </p>
+            <div class="mt-2.5 h-2.5 w-full rounded-full bg-slate-100 overflow-hidden border border-slate-200">
+              <div
+                class="h-full rounded-full transition-all duration-500"
+                :class="jobSnapshot?.status === 'failed' ? 'bg-rose-500' : 'bg-[#10B981]'"
+                :style="{ width: `${jobSnapshot?.progress_percent ?? 8}%` }"
+              />
+            </div>
+          </div>
         </div>
-        <h3 class="font-display text-2xl font-bold text-[#1E293B]">
-          {{
-            attachedFiles.length > 0
-              ? 'Sprout is studying your document(s)!'
-              : 'Sprout is crafting your course!'
-          }}
-        </h3>
-        <p class="text-gray-500 font-semibold max-w-sm mx-auto">
-          {{
-            attachedFiles.length > 0
-              ? 'Building your roadmap & Unit 1 directly from your uploaded files. Units 2+ will keep building in the background!'
-              : 'Designing your learning roadmap & Unit 1 exercises for maximum retention. Units 2+ will keep building in the background!'
-          }}
-        </p>
-        <div class="flex justify-center gap-2 pt-2">
-          <span class="w-3 h-3 rounded-full bg-[#10B981] animate-bounce" style="animation-delay: 0ms" />
-          <span class="w-3 h-3 rounded-full bg-[#0EA5E9] animate-bounce" style="animation-delay: 150ms" />
-          <span class="w-3 h-3 rounded-full bg-[#F59E0B] animate-bounce" style="animation-delay: 300ms" />
+
+        <!-- Live Stepper -->
+        <div class="space-y-2.5">
+          <div
+            v-for="(step, idx) in (jobSnapshot?.steps ?? [
+              { key: 'guard', label: 'Guard', status: 'in_progress', detail: 'Validating files & checking topic relevance...', elapsed_ms: null },
+              { key: 'learn', label: 'Learn', status: 'pending', detail: 'Generating course roadmap & Unit 1 lessons', elapsed_ms: null },
+              { key: 'review', label: 'Review', status: 'pending', detail: 'Auditing accuracy, grounding & exercise structure', elapsed_ms: null },
+              { key: 'score', label: 'Score', status: 'pending', detail: 'Scoring quality rubric & verifying pass threshold', elapsed_ms: null },
+              { key: 'save', label: 'Finalize', status: 'pending', detail: 'Saving quest path, 3D island & queueing Units 2+', elapsed_ms: null },
+            ])"
+            :key="step.key"
+            class="flex items-start gap-3 p-3 rounded-2xl border-2 transition-all"
+            :class="
+              step.status === 'in_progress'
+                ? 'border-[#0EA5E9] bg-sky-50/70'
+                : step.status === 'done'
+                  ? 'border-emerald-200 bg-emerald-50/50'
+                  : step.status === 'warning'
+                    ? 'border-amber-200 bg-amber-50/70'
+                    : step.status === 'failed'
+                      ? 'border-rose-300 bg-rose-50'
+                      : 'border-slate-200 bg-slate-50/60 opacity-70'
+            "
+          >
+            <div class="mt-0.5 shrink-0">
+              <Loader2 v-if="step.status === 'in_progress'" class="w-5 h-5 text-[#0EA5E9] animate-spin" />
+              <CheckCircle2 v-else-if="step.status === 'done'" class="w-5 h-5 text-[#10B981]" />
+              <AlertTriangle v-else-if="step.status === 'warning'" class="w-5 h-5 text-amber-500" />
+              <XCircle v-else-if="step.status === 'failed'" class="w-5 h-5 text-rose-500" />
+              <span
+                v-else
+                class="w-5 h-5 rounded-full border-2 border-slate-300 bg-white flex items-center justify-center text-[10px] font-extrabold text-slate-400"
+              >
+                {{ idx + 1 }}
+              </span>
+            </div>
+
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-extrabold text-[#1E293B]">{{ step.label }}</span>
+                <span v-if="step.elapsed_ms != null" class="text-[11px] font-bold text-slate-400">
+                  {{ formatElapsed(step.elapsed_ms) }}
+                </span>
+              </div>
+              <p class="text-xs font-semibold text-slate-600 mt-0.5 break-words">
+                {{ step.detail }}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quality Score Card -->
+        <div
+          v-if="jobSnapshot?.quality_report"
+          class="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-200 space-y-2"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[#065F46]">
+              <ShieldCheck class="w-4 h-4 text-[#10B981]" />
+              Unit 1 Quality Score
+            </span>
+            <span class="px-2.5 py-0.5 rounded-full bg-white border border-emerald-200 text-xs font-extrabold text-[#059669]">
+              {{ jobSnapshot.quality_report.overall_score }}/100
+              {{ jobSnapshot.quality_report.retried ? '· Auto-repaired' : '· Verified' }}
+            </span>
+          </div>
+          <div class="grid grid-cols-4 gap-1.5 text-center">
+            <div class="px-2 py-1 rounded-xl bg-white/90 border border-emerald-100">
+              <div class="text-[10px] font-bold text-slate-400 uppercase">Relevance</div>
+              <div class="text-xs font-extrabold text-slate-700">{{ jobSnapshot.quality_report.relevance_score }}%</div>
+            </div>
+            <div class="px-2 py-1 rounded-xl bg-white/90 border border-emerald-100">
+              <div class="text-[10px] font-bold text-slate-400 uppercase">Grounding</div>
+              <div class="text-xs font-extrabold text-slate-700">{{ jobSnapshot.quality_report.grounding_score }}%</div>
+            </div>
+            <div class="px-2 py-1 rounded-xl bg-white/90 border border-emerald-100">
+              <div class="text-[10px] font-bold text-slate-400 uppercase">Pedagogy</div>
+              <div class="text-xs font-extrabold text-slate-700">{{ jobSnapshot.quality_report.pedagogy_score }}%</div>
+            </div>
+            <div class="px-2 py-1 rounded-xl bg-white/90 border border-emerald-100">
+              <div class="text-[10px] font-bold text-slate-400 uppercase">Safety</div>
+              <div class="text-xs font-extrabold text-slate-700">{{ jobSnapshot.quality_report.safety_score }}%</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Failure recovery action -->
+        <div v-if="jobSnapshot?.status === 'failed'" class="flex justify-end pt-1">
+          <button type="button" @click="backToEdit" class="btn-3d btn-white px-4 py-2.5 text-xs">
+            <ArrowLeft class="w-4 h-4" />
+            Back to Edit
+          </button>
         </div>
       </div>
 

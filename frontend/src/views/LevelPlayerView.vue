@@ -40,6 +40,12 @@ const audio = useAudioStore();
 
 const topicId = computed(() => route.params.id as string);
 const levelId = computed(() => route.params.levelId as string);
+const returnTarget = computed(() =>
+  route.query.from === 'island' ? `/topics/${topicId.value}/island` : `/topics/${topicId.value}`,
+);
+const returnLabel = computed(() =>
+  route.query.from === 'island' ? 'Back to 3D Island' : 'Back to Path',
+);
 
 const level = ref<LevelDto | null>(null);
 const topicTitle = ref('');
@@ -382,7 +388,7 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
     <header class="bg-white border-b-2 border-[#E2E8F0] px-4 py-3 sticky top-0 z-30">
       <div class="max-w-3xl mx-auto flex items-center gap-4">
         <button
-          @click="audio.sfx.playClick(); router.push(`/topics/${topicId}`)"
+          @click="audio.sfx.playClick(); router.push(returnTarget)"
           class="p-2 rounded-xl hover:bg-gray-100 text-gray-400 hover:text-gray-700 cursor-pointer"
           title="Exit level"
         >
@@ -467,16 +473,36 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
           </div>
         </div>
 
+        <div
+          v-if="submitResult && submitResult.reward_newly_claimed && (submitResult.wood_reward > 0 || submitResult.stone_reward > 0 || submitResult.shield_reward > 0)"
+          class="max-w-md mx-auto p-3.5 rounded-2xl bg-emerald-50 border-2 border-[#10B981]/40 text-sm font-extrabold text-[#065F46] flex flex-wrap items-center justify-center gap-3"
+        >
+          <span>🏝️ Island Rewards:</span>
+          <span v-if="submitResult.wood_reward > 0">+{{ submitResult.wood_reward }} 🪵 Wood</span>
+          <span v-if="submitResult.stone_reward > 0">+{{ submitResult.stone_reward }} 🪨 Stone</span>
+          <span v-if="submitResult.shield_reward > 0">+{{ submitResult.shield_reward }} 🛡️ Shield</span>
+          <span v-if="submitResult.unit_completed" class="px-2 py-0.5 rounded-full bg-emerald-200/80 text-xs">
+            🏠 Unit House Built!
+          </span>
+        </div>
+
         <p v-if="submitResult && submitResult.queued_mistakes > 0" class="text-xs font-bold text-gray-500">
           {{ submitResult.queued_mistakes }} tricky question(s) added to your Spaced Review deck for lasting retention.
         </p>
 
-        <div class="flex justify-center gap-3 pt-2">
+        <div class="flex flex-wrap justify-center gap-3 pt-2">
           <button
-            @click="audio.sfx.playClick(); router.push(`/topics/${topicId}`)"
+            @click="audio.sfx.playClick(); router.push(returnTarget)"
             class="btn-3d btn-green px-8 py-3.5 text-sm"
           >
-            Back to Path
+            {{ returnLabel }}
+          </button>
+          <button
+            v-if="route.query.from !== 'island'"
+            @click="audio.sfx.playClick(); router.push(`/topics/${topicId}/island`)"
+            class="btn-3d btn-white px-6 py-3.5 text-sm"
+          >
+            🏝️ View on 3D Island
           </button>
         </div>
       </div>

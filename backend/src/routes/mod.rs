@@ -1,9 +1,12 @@
 pub mod auth;
 pub mod gameplay;
 pub mod health;
+pub mod islands;
 pub mod library;
+pub mod media;
 pub mod settings;
 pub mod shares;
+pub mod studio;
 pub mod topics;
 pub mod tutor;
 pub mod users;
