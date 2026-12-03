@@ -77,11 +77,13 @@ import {
 } from "../../three/islandTerrains";
 import {
   createContactShadowDisc,
+  isWaterDecorAsset,
   loadBuiltInBuilding,
   loadDecorAsset,
   loadPropAsset,
   resolveBuildingModelKey,
 } from "../../three/modelLibrary";
+import { enhanceDecorWaterMeshes } from "../../three/waterShaders";
 import {
   AnimatedObjectRegistry,
   createAdaptiveResolution,
@@ -99,6 +101,7 @@ import {
   loadCustom3dModel,
   type AnimatedOcean,
 } from "../../three/sceneUtils";
+import { createSunBloomPipeline, type SunBloomController } from "../../three/sunBloom";
 
 const props = defineProps<{
   islands: IslandTopicDto[];
@@ -132,6 +135,7 @@ let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
 let ocean: AnimatedOcean | null = null;
+let sunBloom: SunBloomController | null = null;
 let animationFrameId = 0;
 let islandsGroup: THREE.Group | null = null;
 let disposeLighting: (() => void) | null = null;
@@ -299,10 +303,15 @@ function buildMiniIsland(island: IslandTopicDto): THREE.Group {
     dHolder.rotation.y = decor.rotation_y;
     group.add(dHolder);
 
-    void loadDecorAsset(decor.asset_type)
+    const isWater = isWaterDecorAsset(decor.asset_type);
+    void loadDecorAsset(decor.asset_type, isWater)
       .then((obj) => {
         if (!dHolder.parent) return;
         obj.scale.setScalar(decor.scale * MINI_ISLAND_SCALE);
+        if (isWater) {
+          enhanceDecorWaterMeshes(obj, island.biome, group);
+          anim.invalidate();
+        }
         dHolder.add(obj);
       })
       .catch(() => {});
@@ -644,6 +653,7 @@ function handleResize(): void {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
+  sunBloom?.setSize(w, h);
 }
 
 function zoomStep(factor: number): void {
@@ -708,12 +718,13 @@ onMounted(() => {
   camera.position.copy(initialFrame.pos);
 
   renderer = createRenderer(host);
-  governor = createAdaptiveResolution(renderer);
   disposeLighting = addStorybookLighting(scene, renderer, 38);
   ocean = createOcean(scene, 280, {
     biome: "archipelago",
     waterLevel: ARCHIPELAGO_WATER_LEVEL,
   });
+  sunBloom = createSunBloomPipeline(renderer, scene, camera, host, "archipelago");
+  governor = createAdaptiveResolution(renderer, (pr) => sunBloom?.setPixelRatio(pr));
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -788,7 +799,11 @@ onMounted(() => {
       renderer.shadowMap.needsUpdate = true;
     }
     ocean?.renderDepth(renderer!, scene!, camera!);
-    renderer?.render(scene!, camera!);
+    if (sunBloom) {
+      sunBloom.render();
+    } else {
+      renderer?.render(scene!, camera!);
+    }
     updateOverlays();
   };
   animationFrameId = requestAnimationFrame(animate);
@@ -842,6 +857,8 @@ onBeforeUnmount(() => {
   disposeTerrainCustomResources(islandsGroup);
   ocean?.dispose();
   ocean = null;
+  sunBloom?.dispose();
+  sunBloom = null;
   disposeLighting?.();
   window.removeEventListener("resize", handleResize);
   renderer?.domElement.removeEventListener("pointerdown", handlePointerDown);
@@ -862,6 +879,8 @@ onBeforeUnmount(() => {
 }
 
 .canvas-host {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   height: 100%;
 }

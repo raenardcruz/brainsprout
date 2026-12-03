@@ -112,12 +112,15 @@ export function upgradeTierMeta(
   };
 }
 
+export type DecorCategory = "foliage" | "props" | "roads" | "water" | "stairs";
+
 export interface DecorCatalogItem {
   asset_type: string;
-  category: "foliage" | "props";
+  category: DecorCategory;
   name: string;
   description: string;
   icon: string;
+  modularTile?: boolean;
 }
 
 export const DECOR_CATALOG: DecorCatalogItem[] = [
@@ -219,11 +222,126 @@ export const DECOR_CATALOG: DecorCatalogItem[] = [
     description: "Arched wooden bridge with curved handrails.",
     icon: "🌉",
   },
+  // Roads & Plazas
+  {
+    asset_type: "road_straight",
+    category: "roads",
+    name: "Cobble Road (Straight)",
+    description: "Modular paved stone road tile with poured-concrete curbs.",
+    icon: "🛣️",
+    modularTile: true,
+  },
+  {
+    asset_type: "road_curve",
+    category: "roads",
+    name: "Cobble Road (Corner)",
+    description: "Smooth 90° curved cobblestone turn with matching curbs.",
+    icon: "↪️",
+    modularTile: true,
+  },
+  {
+    asset_type: "road_t_junction",
+    category: "roads",
+    name: "Cobble Road (T-Junction)",
+    description: "Three-way branching road intersection with curved curb returns.",
+    icon: "🔱",
+    modularTile: true,
+  },
+  {
+    asset_type: "road_crossroad",
+    category: "roads",
+    name: "Cobble Road (Crossroad)",
+    description: "Four-way village intersection with central stone medallion.",
+    icon: "✚",
+    modularTile: true,
+  },
+  {
+    asset_type: "road_plaza",
+    category: "roads",
+    name: "Town Square Plaza",
+    description: "Circular paved courtyard framed by a raised concrete curb ring.",
+    icon: "⭕",
+  },
+  // Bodies of Water
+  {
+    asset_type: "water_pond",
+    category: "water",
+    name: "Garden Pond",
+    description: "Sculpted clear-water pond rimmed with river stones and reeds.",
+    icon: "💧",
+  },
+  {
+    asset_type: "water_lake",
+    category: "water",
+    name: "Island Lake",
+    description: "Wide sandy-banked lagoon lake for scenic coastal coves.",
+    icon: "🌊",
+  },
+  {
+    asset_type: "water_stream_straight",
+    category: "water",
+    name: "Brook Stream (Straight)",
+    description: "Flowing modular stream channel bordered by pebble embankments.",
+    icon: "〰️",
+    modularTile: true,
+  },
+  {
+    asset_type: "water_stream_curve",
+    category: "water",
+    name: "Brook Stream (Bend)",
+    description: "90° winding brook segment that connects seamlessly to streams.",
+    icon: "↩️",
+    modularTile: true,
+  },
+  {
+    asset_type: "water_waterfall_pool",
+    category: "water",
+    name: "Cascade Waterfall Pool",
+    description: "Mossy rockery cascade pouring down into a sparkling plunge pool.",
+    icon: "🏞️",
+  },
+  // Concrete Stairs
+  {
+    asset_type: "concrete_stairs",
+    category: "stairs",
+    name: "Concrete Staircase",
+    description: "7-step poured-concrete hillside stairs with cheek walls & steel rails.",
+    icon: "🪜",
+  },
+  {
+    asset_type: "concrete_stairs_short",
+    category: "stairs",
+    name: "Garden Concrete Steps",
+    description: "Compact 4-step architectural concrete stairs for gentle terraces.",
+    icon: "📐",
+  },
 ];
+
+export function isRoadAsset(assetType: string): boolean {
+  return assetType.startsWith("road_");
+}
+
+export function isWaterDecorAsset(assetType: string): boolean {
+  return assetType.startsWith("water_");
+}
+
+export function isStairsAsset(assetType: string): boolean {
+  return assetType.startsWith("concrete_stairs");
+}
+
+export function isModularTileAsset(assetType: string): boolean {
+  return Boolean(DECOR_CATALOG.find((d) => d.asset_type === assetType)?.modularTile);
+}
+
+export function isLandscapeAsset(assetType: string): boolean {
+  return isRoadAsset(assetType) || isWaterDecorAsset(assetType) || isStairsAsset(assetType);
+}
 
 export function decorModelUrl(assetType: string): string {
   const item = DECOR_CATALOG.find((d) => d.asset_type === assetType);
-  const folder = item?.category ?? (assetType.startsWith("tree_") || assetType === "bush_flowers" ? "foliage" : "props");
+  const isFoliage =
+    item?.category === "foliage" || assetType.startsWith("tree_") || assetType === "bush_flowers";
+  const folder = isFoliage ? "foliage" : "props";
   return `/models/${folder}/${assetType}.glb`;
 }
 

@@ -1195,6 +1195,7 @@ mod tests {
             updated_at: Utc::now(),
             activity_mode: "hybrid".to_string(),
             biome: "meadow".to_string(),
+            age_band: "general".to_string(),
             source_type: "ai".to_string(),
             quality_score: None,
             quality_report: None,

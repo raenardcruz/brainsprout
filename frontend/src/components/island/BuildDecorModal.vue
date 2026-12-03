@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { X, Hammer, Trees, Settings2, Plus, Move, Trash2 } from 'lucide-vue-next';
+import { X, Hammer, Trees, Settings2, Plus, Move, Trash2, Compass } from 'lucide-vue-next';
 import AssetPreview3D from './AssetPreview3D.vue';
 import { apiRequest } from '../../api/client';
 import { useAudioStore } from '../../stores/audio';
-import { DECOR_CATALOG } from '../../three/modelLibrary';
+import {
+  DECOR_CATALOG,
+  type DecorCatalogItem,
+} from '../../three/modelLibrary';
 import type {
   IslandDecorItem,
   IslandStructureDto,
@@ -18,6 +21,7 @@ import type {
 const props = defineProps<{
   island: IslandTopicDto;
   isOwner: boolean;
+  initialTab?: 'landmarks' | 'landscape' | 'nature' | 'manage';
 }>();
 
 const emit = defineEmits<{
@@ -30,7 +34,7 @@ const emit = defineEmits<{
 const router = useRouter();
 const audio = useAudioStore();
 
-const tab = ref<'landmarks' | 'nature' | 'manage'>('landmarks');
+const tab = ref<'landmarks' | 'landscape' | 'nature' | 'manage'>(props.initialTab ?? 'landmarks');
 const catalog = ref<StructureCatalogResponse | null>(null);
 const loading = ref(true);
 
@@ -38,6 +42,34 @@ const selectedBuiltin = ref('gazebo');
 const selectedCustomModelId = ref<string | null>(null);
 const landmarkTitle = ref('Scholarly Pavilion');
 const landmarkNotes = ref('');
+const selectedLandscapeType = ref('road_straight');
+const selectedLandscapeScale = ref(1.0);
+
+const roadCatalogItems = computed(() => DECOR_CATALOG.filter((d) => d.category === 'roads'));
+const waterCatalogItems = computed(() => DECOR_CATALOG.filter((d) => d.category === 'water'));
+const stairCatalogItems = computed(() => DECOR_CATALOG.filter((d) => d.category === 'stairs'));
+const natureCatalogItems = computed(() =>
+  DECOR_CATALOG.filter((d) => d.category === 'foliage' || d.category === 'props'),
+);
+
+const activeLandscapeItem = computed<DecorCatalogItem>(
+  () =>
+    DECOR_CATALOG.find((d) => d.asset_type === selectedLandscapeType.value) ??
+    roadCatalogItems.value[0] ??
+    DECOR_CATALOG[0],
+);
+
+function decorMeta(assetType: string): DecorCatalogItem {
+  return (
+    DECOR_CATALOG.find((d) => d.asset_type === assetType) ?? {
+      asset_type: assetType,
+      category: 'props',
+      name: assetType.replace(/_/g, ' '),
+      description: '',
+      icon: '🌿',
+    }
+  );
+}
 
 const selectedModelObj = computed(() =>
   catalog.value?.custom_models.find((m) => m.id === selectedCustomModelId.value) ?? null,
@@ -88,6 +120,21 @@ function startPlaceLandmark() {
   });
 }
 
+function startPlaceLandscape() {
+  audio.sfx.playClick();
+  const item = activeLandscapeItem.value;
+  emit('start-place', {
+    mode: 'create-decor',
+    asset_type: item.asset_type,
+    title: item.name,
+    scale: selectedLandscapeScale.value,
+    rotation_y: 0,
+    snap_to_grid: Boolean(item.modularTile),
+    continuous: Boolean(item.modularTile),
+    source_tab: 'landscape',
+  });
+}
+
 function startPlaceDecor(assetType: string, name: string) {
   audio.sfx.playClick();
   emit('start-place', {
@@ -96,6 +143,7 @@ function startPlaceDecor(assetType: string, name: string) {
     title: name,
     scale: 1.0,
     rotation_y: 0,
+    source_tab: 'nature',
   });
 }
 
@@ -138,30 +186,38 @@ function startMoveDecor(decor: IslandDecorItem) {
 
       <!-- Tabs + Studio Shortcut -->
       <div class="px-4 sm:px-5 pt-3 border-b-2 border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 bg-[#F8FAFC]">
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-1.5 sm:gap-2">
           <button
             @click="tab = 'landmarks'"
-            class="px-3.5 py-2 rounded-t-xl text-xs font-extrabold border-2 border-b-0 cursor-pointer"
+            class="px-3 py-2 rounded-t-xl text-xs font-extrabold border-2 border-b-0 cursor-pointer"
             :class="tab === 'landmarks' ? 'bg-white border-[#E2E8F0] text-[#059669]' : 'bg-transparent border-transparent text-gray-500'"
           >
             <Hammer class="w-3.5 h-3.5 inline mr-1" />
             Landmarks
           </button>
           <button
+            @click="tab = 'landscape'"
+            class="px-3 py-2 rounded-t-xl text-xs font-extrabold border-2 border-b-0 cursor-pointer"
+            :class="tab === 'landscape' ? 'bg-white border-[#E2E8F0] text-[#059669]' : 'bg-transparent border-transparent text-gray-500'"
+          >
+            <Compass class="w-3.5 h-3.5 inline mr-1" />
+            Roads, Water &amp; Stairs
+          </button>
+          <button
             @click="tab = 'nature'"
-            class="px-3.5 py-2 rounded-t-xl text-xs font-extrabold border-2 border-b-0 cursor-pointer"
+            class="px-3 py-2 rounded-t-xl text-xs font-extrabold border-2 border-b-0 cursor-pointer"
             :class="tab === 'nature' ? 'bg-white border-[#E2E8F0] text-[#059669]' : 'bg-transparent border-transparent text-gray-500'"
           >
             <Trees class="w-3.5 h-3.5 inline mr-1" />
-            Nature & Props (Free)
+            Nature &amp; Props (Free)
           </button>
           <button
             @click="tab = 'manage'"
-            class="px-3.5 py-2 rounded-t-xl text-xs font-extrabold border-2 border-b-0 cursor-pointer"
+            class="px-3 py-2 rounded-t-xl text-xs font-extrabold border-2 border-b-0 cursor-pointer"
             :class="tab === 'manage' ? 'bg-white border-[#E2E8F0] text-[#059669]' : 'bg-transparent border-transparent text-gray-500'"
           >
             <Settings2 class="w-3.5 h-3.5 inline mr-1" />
-            Manage ({{ island.units.length + island.structures.length }})
+            Manage ({{ island.units.length + island.structures.length + island.decor.length }})
           </button>
         </div>
 
@@ -263,10 +319,140 @@ function startMoveDecor(decor: IslandDecorItem) {
           </div>
         </div>
 
+        <!-- ROADS, WATER & STAIRS TAB -->
+        <div v-else-if="tab === 'landscape'" class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div class="space-y-3">
+            <AssetPreview3D
+              building-type="hut"
+              :decor-asset-type="selectedLandscapeType"
+              :biome="island.biome"
+              :title="activeLandscapeItem.name"
+            />
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="font-display text-base font-bold text-[#1E293B]">
+                  {{ activeLandscapeItem.icon }} {{ activeLandscapeItem.name }}
+                </h3>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">FREE</span>
+              </div>
+              <p class="text-xs text-gray-500">{{ activeLandscapeItem.description }}</p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-extrabold uppercase text-gray-500 mr-1">Size:</span>
+              <button
+                v-for="preset in [0.75, 1.0, 1.35, 1.75]"
+                :key="preset"
+                type="button"
+                @click="selectedLandscapeScale = preset"
+                class="px-2.5 py-1 rounded-full text-xs font-extrabold border-2 cursor-pointer transition-colors"
+                :class="
+                  Math.abs(selectedLandscapeScale - preset) < 0.01
+                    ? 'border-[#10B981] bg-emerald-50 text-[#059669]'
+                    : 'border-[#E2E8F0] bg-white text-gray-600 hover:border-gray-300'
+                "
+              >
+                {{ preset }}×
+              </button>
+            </div>
+
+            <div class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+              <template v-if="activeLandscapeItem.modularTile">
+                ⊞ <strong>Grid Snap</strong> &amp; <strong>Chain Placing</strong> start ON so you can lay tiles cleanly. Press <strong>R</strong> to rotate 90°.
+              </template>
+              <template v-else-if="activeLandscapeItem.category === 'water'">
+                💧 Place ponds, lakes &amp; waterfalls anywhere on {{ island.title }} — you can even add bridges or lily pads on top!
+              </template>
+              <template v-else-if="activeLandscapeItem.category === 'stairs'">
+                🪜 Concrete stairs can be placed right up against hillsides and rear cliff edges. Press <strong>R</strong> to align direction.
+              </template>
+              <template v-else>
+                ⭕ Place plazas as town hubs, then connect cobble roads up to the curb ring.
+              </template>
+            </div>
+
+            <button
+              type="button"
+              @click="startPlaceLandscape"
+              class="btn-3d btn-green w-full py-3 text-xs"
+            >
+              📍 Place Free on Island
+            </button>
+          </div>
+
+          <div class="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-gray-500">
+              🛣️ Roads &amp; Plazas (Free)
+            </div>
+            <button
+              v-for="item in roadCatalogItems"
+              :key="item.asset_type"
+              type="button"
+              @click="selectedLandscapeType = item.asset_type; audio.sfx.playSelect()"
+              class="w-full text-left p-3 rounded-2xl border-2 transition-all cursor-pointer"
+              :class="
+                selectedLandscapeType === item.asset_type
+                  ? 'border-[#10B981] bg-emerald-50'
+                  : 'border-[#E2E8F0] hover:border-gray-300'
+              "
+            >
+              <div class="flex items-center justify-between font-bold text-sm">
+                <span>{{ item.icon }} {{ item.name }}</span>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">FREE</span>
+              </div>
+              <p class="text-xs text-gray-500 mt-0.5">{{ item.description }}</p>
+            </button>
+
+            <div class="text-xs font-extrabold uppercase tracking-wider text-gray-500 pt-1">
+              💧 Bodies of Water (Free)
+            </div>
+            <button
+              v-for="item in waterCatalogItems"
+              :key="item.asset_type"
+              type="button"
+              @click="selectedLandscapeType = item.asset_type; audio.sfx.playSelect()"
+              class="w-full text-left p-3 rounded-2xl border-2 transition-all cursor-pointer"
+              :class="
+                selectedLandscapeType === item.asset_type
+                  ? 'border-[#10B981] bg-emerald-50'
+                  : 'border-[#E2E8F0] hover:border-gray-300'
+              "
+            >
+              <div class="flex items-center justify-between font-bold text-sm">
+                <span>{{ item.icon }} {{ item.name }}</span>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">FREE</span>
+              </div>
+              <p class="text-xs text-gray-500 mt-0.5">{{ item.description }}</p>
+            </button>
+
+            <div class="text-xs font-extrabold uppercase tracking-wider text-gray-500 pt-1">
+              🪜 Concrete Stairs (Blender Modeled · Free)
+            </div>
+            <button
+              v-for="item in stairCatalogItems"
+              :key="item.asset_type"
+              type="button"
+              @click="selectedLandscapeType = item.asset_type; audio.sfx.playSelect()"
+              class="w-full text-left p-3 rounded-2xl border-2 transition-all cursor-pointer"
+              :class="
+                selectedLandscapeType === item.asset_type
+                  ? 'border-[#10B981] bg-emerald-50'
+                  : 'border-[#E2E8F0] hover:border-gray-300'
+              "
+            >
+              <div class="flex items-center justify-between font-bold text-sm">
+                <span>{{ item.icon }} {{ item.name }}</span>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-[#059669] text-[10px] font-extrabold">FREE</span>
+              </div>
+              <p class="text-xs text-gray-500 mt-0.5">{{ item.description }}</p>
+            </button>
+          </div>
+        </div>
+
         <!-- NATURE & PROPS TAB -->
         <div v-else-if="tab === 'nature'" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
           <div
-            v-for="item in DECOR_CATALOG"
+            v-for="item in natureCatalogItems"
             :key="item.asset_type"
             class="p-3.5 rounded-2xl border-2 border-[#E2E8F0] bg-white flex flex-col justify-between gap-2"
           >
@@ -335,7 +521,12 @@ function startMoveDecor(decor: IslandDecorItem) {
                 :key="d.id"
                 class="p-2.5 rounded-xl border border-[#E2E8F0] flex items-center justify-between gap-2 text-xs font-bold"
               >
-                <span class="truncate">{{ d.asset_type.replace(/_/g, ' ') }}</span>
+                <span class="truncate">
+                  {{ decorMeta(d.asset_type).icon }} {{ decorMeta(d.asset_type).name }}
+                  <span v-if="Math.abs(d.scale - 1.0) > 0.05" class="text-[10px] text-gray-500">
+                    ({{ d.scale.toFixed(2) }}×)
+                  </span>
+                </span>
                 <div class="flex gap-1 shrink-0">
                   <button @click="startMoveDecor(d)" class="px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 cursor-pointer">📍</button>
                   <button @click="emit('delete-decor', d)" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer">🗑️</button>

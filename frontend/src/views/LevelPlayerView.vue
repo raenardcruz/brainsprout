@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import confetti from 'canvas-confetti';
-import { Heart, Flame, X, Star, RotateCcw, Sparkles, CheckCircle2 } from 'lucide-vue-next';
+import { Heart, Flame, X, Star, RotateCcw, Sparkles, CheckCircle2, Lightbulb, Sprout } from 'lucide-vue-next';
 
 import ConceptCardView from '../components/exercises/ConceptCard.vue';
 import MultipleChoiceEx from '../components/exercises/MultipleChoiceEx.vue';
@@ -26,6 +26,7 @@ import type {
   LevelUpdatePayload,
   SubmitLevelResult,
   TutorStepContext,
+  UserProfile,
 } from '../types';
 
 type QueueStep =
@@ -66,6 +67,10 @@ const mcChoice = ref<number | null>(null);
 const fillAnswers = ref<(string | null)[]>([]);
 const orderedItems = ref<string[]>([]);
 const tfChoice = ref<boolean | null>(null);
+const guidedReady = ref(false);
+const guidedConfidence = ref<'nailed' | 'mostly' | 'tricky' | null>(null);
+
+const isCozyMode = computed(() => (auth.user?.practice_mode ?? 'cozy') !== 'challenge');
 
 const checked = ref(false);
 const lastCorrect = ref(false);
@@ -91,7 +96,7 @@ const canCheck = computed(() => {
   if (ex.type === 'fill_blank') return fillAnswers.value.length > 0 && fillAnswers.value.every((a) => Boolean(a));
   if (ex.type === 'order_sequence') return orderedItems.value.length > 0;
   if (ex.type === 'true_false_spot') return tfChoice.value !== null;
-  if (ex.type === 'guided_activity') return true;
+  if (ex.type === 'guided_activity') return guidedReady.value;
   return false; // match_pairs auto-completes via event
 });
 
@@ -139,6 +144,8 @@ function resetInputState() {
   fillAnswers.value = [];
   orderedItems.value = [];
   tfChoice.value = null;
+  guidedReady.value = false;
+  guidedConfidence.value = null;
   checked.value = false;
   lastCorrect.value = false;
   lastExplanation.value = '';
@@ -244,12 +251,20 @@ function handleAnswerOutcome(ex: Exercise, isCorrect: boolean, isRetry = false) 
     maxCombo.value = Math.max(maxCombo.value, combo.value);
     score.value += 100 + combo.value * 15;
     if (!isRetry) firstTryCorrect.value += 1;
+    if (ex.type === 'guided_activity' && guidedConfidence.value === 'tricky') {
+      // No penalty for honest self-assessment, just schedule for spaced review & Co-Pilot insights
+      missedIds.value.add(ex.id);
+    }
     audio.sfx.playCorrect(combo.value);
   } else {
     combo.value = 0;
-    hearts.value = Math.max(0, hearts.value - 1);
+    if (!isCozyMode.value) {
+      hearts.value = Math.max(0, hearts.value - 1);
+      audio.sfx.playHeartLost();
+    } else {
+      audio.sfx.playWrong();
+    }
     missedIds.value.add(ex.id);
-    audio.sfx.playHeartLost();
     // Re-queue missed exercise at the end for retention mastery!
     queue.value.push({ kind: 'exercise', exercise: ex, isRetry: true });
   }
@@ -275,7 +290,7 @@ function onMatchPairsDone(hadMistake: boolean) {
 }
 
 async function advanceStep() {
-  if (hearts.value <= 0) {
+  if (!isCozyMode.value && hearts.value <= 0) {
     outOfHearts.value = true;
     return;
   }
@@ -315,6 +330,9 @@ async function advanceStep() {
     auth.user.current_streak = submitResult.value.current_streak;
     auth.user.longest_streak = submitResult.value.longest_streak;
     auth.user.hearts = submitResult.value.hearts;
+    auth.user.weekly_active_days = submitResult.value.weekly_active_days;
+    auth.user.weekly_streak_goal = submitResult.value.weekly_streak_goal;
+    auth.user.streak_freezes_remaining = submitResult.value.streak_freezes_remaining;
   }
 }
 
@@ -322,6 +340,22 @@ async function retryLevel() {
   audio.sfx.playClick();
   await auth.refillHearts();
   if (level.value) initLevelSession(level.value);
+}
+
+async function switchToCozyMode() {
+  audio.sfx.playClick();
+  try {
+    const updated = await apiRequest<UserProfile>('/auth/me/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify({ practice_mode: 'cozy' }),
+    });
+    auth.user = updated;
+    hearts.value = 5;
+    outOfHearts.value = false;
+    await advanceStep();
+  } catch {
+    await retryLevel();
+  }
 }
 
 async function triggerImageRetry() {
@@ -410,7 +444,15 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
           {{ combo }}x
         </div>
 
-        <div class="flex items-center gap-1.5 font-extrabold text-rose-500">
+        <div
+          v-if="isCozyMode"
+          class="px-2.5 py-1 rounded-full bg-emerald-100 text-[#059669] font-extrabold text-xs flex items-center gap-1 shrink-0"
+          title="Cozy Mode: Unlimited gentle retries! Switch to Challenge Mode in Settings."
+        >
+          <Sprout class="w-3.5 h-3.5" />
+          <span class="hidden sm:inline">Cozy Mode</span>
+        </div>
+        <div v-else class="flex items-center gap-1.5 font-extrabold text-rose-500">
           <Heart class="w-5 h-5 fill-rose-500" />
           <span>{{ hearts }}</span>
         </div>
@@ -426,14 +468,18 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
         </div>
         <h2 class="font-display text-3xl font-bold text-rose-600">Out of Hearts!</h2>
         <p class="text-gray-600 font-semibold max-w-md mx-auto">
-          Mistakes are how memory grows stronger. Practice missed items to earn hearts back or refill and try again!
+          Mistakes are how memory grows stronger. Switch to Cozy Mode to keep going with unlimited gentle retries, or refill and try again!
         </p>
-        <div class="flex flex-col sm:flex-row justify-center gap-3 pt-2">
+        <div class="flex flex-col sm:flex-row flex-wrap justify-center gap-3 pt-2">
+          <button @click="switchToCozyMode" class="btn-3d btn-green px-6 py-3 text-sm">
+            <Sprout class="w-4 h-4" />
+            Switch to Cozy Mode (No Hearts)
+          </button>
           <RouterLink :to="`/topics/${topicId}/review`" class="btn-3d btn-blue px-6 py-3 text-sm">
             <RotateCcw class="w-4 h-4" />
             Practice Mistakes
           </RouterLink>
-          <button @click="retryLevel" class="btn-3d btn-green px-6 py-3 text-sm">
+          <button @click="retryLevel" class="btn-3d btn-white px-6 py-3 text-sm">
             Refill & Retry Level
           </button>
         </div>
@@ -468,9 +514,18 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
             <div class="font-display text-xl sm:text-2xl font-bold text-amber-900">{{ submitResult.score_earned }}</div>
           </div>
           <div class="p-3 sm:p-4 rounded-2xl bg-orange-50 border-2 border-orange-200">
-            <div class="text-[11px] sm:text-xs font-extrabold uppercase text-orange-600">Streak</div>
-            <div class="font-display text-xl sm:text-2xl font-bold text-orange-900">{{ submitResult.current_streak }}d</div>
+            <div class="text-[11px] sm:text-xs font-extrabold uppercase text-orange-600">Weekly Goal</div>
+            <div class="font-display text-xl sm:text-2xl font-bold text-orange-900">
+              {{ submitResult.weekly_active_days }}/{{ submitResult.weekly_streak_goal }}d
+            </div>
           </div>
+        </div>
+
+        <div
+          v-if="submitResult?.streak_freeze_used"
+          class="max-w-md mx-auto px-4 py-2.5 rounded-2xl bg-sky-50 border-2 border-sky-200 text-xs font-extrabold text-sky-800"
+        >
+          ❄️ Auto Streak Freeze protected your {{ submitResult.current_streak }}-day streak after a busy day!
         </div>
 
         <div
@@ -511,10 +566,22 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
       <div v-else-if="currentStep" class="space-y-6">
         <div
           v-if="currentStep.kind === 'exercise' && currentStep.isRetry"
-          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold"
+          class="space-y-2"
         >
-          <Sparkles class="w-3.5 h-3.5" />
-          Let's master this one!
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold">
+            <Sparkles class="w-3.5 h-3.5" />
+            Let's master this one!
+          </div>
+          <div
+            v-if="currentStep.exercise.hint && !checked"
+            class="p-3.5 rounded-2xl bg-sky-50 border-2 border-sky-200 flex items-start gap-2.5 text-xs font-bold text-sky-900"
+          >
+            <Lightbulb class="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+            <div>
+              <span class="uppercase tracking-wider text-[10px] font-extrabold text-sky-700 block">Helpful Hint</span>
+              {{ currentStep.exercise.hint }}
+            </div>
+          </div>
         </div>
 
         <ConceptCardView
@@ -570,6 +637,7 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
             v-else-if="currentStep.exercise.type === 'guided_activity'"
             :exercise="currentStep.exercise"
             :checked="checked"
+            @ready-change="(p) => { guidedReady = p.canComplete; guidedConfidence = p.confidence; }"
           />
         </template>
       </div>
@@ -590,6 +658,7 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
         </button>
         <button
           v-else-if="currentStep.exercise.type === 'guided_activity'"
+          :disabled="!canCheck"
           @click="checkCurrent"
           class="btn-3d btn-green px-8 py-3 text-sm w-full sm:w-auto"
         >
@@ -611,6 +680,7 @@ function handleLevelUpdated(payload: LevelUpdatePayload) {
     <FeedbackBanner
       :visible="checked && !finished && !outOfHearts"
       :is-correct="lastCorrect"
+      :cozy-mode="isCozyMode"
       :title="currentStep?.kind === 'exercise' && currentStep.exercise.type === 'guided_activity' ? 'Exercise Completed!' : undefined"
       :explanation="lastExplanation"
       :misconception-note="lastMisconception"

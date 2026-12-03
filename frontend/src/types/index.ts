@@ -1,3 +1,6 @@
+export type LearnerAgeBand = 'ages_6_8' | 'ages_9_11' | 'ages_12_14' | 'general';
+export type PracticeMode = 'cozy' | 'challenge';
+
 export interface UserProfile {
   id: string;
   username: string;
@@ -17,6 +20,11 @@ export interface UserProfile {
   bgm_enabled: boolean;
   bgm_volume: number;
   preferred_game_mode: 'quest' | 'island';
+  learner_age_band: LearnerAgeBand;
+  practice_mode: PracticeMode;
+  weekly_streak_goal: number;
+  weekly_active_days: number;
+  streak_freezes_remaining: number;
   created_at: string;
 }
 
@@ -296,6 +304,7 @@ export interface TopicSummary {
   learning_goal: string;
   activity_mode: ActivityMode;
   biome: BiomeType;
+  age_band?: LearnerAgeBand;
   source_type: 'ai' | 'manual' | 'imported';
   document_count: number;
   generation_status: 'generating' | 'ready' | 'partial_failed';
@@ -334,6 +343,7 @@ export interface TopicDetail {
   learning_goal: string;
   activity_mode: ActivityMode;
   biome: BiomeType;
+  age_band?: LearnerAgeBand;
   source_type: 'ai' | 'manual' | 'imported';
   generation_status: 'generating' | 'ready' | 'partial_failed';
   quality_score?: number | null;
@@ -371,6 +381,65 @@ export interface SubmitLevelResult {
   island_wood: number;
   island_stone: number;
   island_shields: number;
+  weekly_active_days: number;
+  weekly_streak_goal: number;
+  streak_freezes_remaining: number;
+  streak_freeze_used: boolean;
+}
+
+export interface CopilotActivityDay {
+  date: string;
+  weekday: string;
+  active: boolean;
+  xp_earned: number;
+  levels_completed: number;
+}
+
+export interface CopilotTrickyConcept {
+  mistake_id: string;
+  topic_id: string;
+  topic_title: string;
+  level_id: string;
+  level_title: string;
+  exercise_type: string;
+  prompt: string;
+  explanation: string;
+  misconception_note: string;
+  times_missed: number;
+  times_reviewed: number;
+  due_now: boolean;
+}
+
+export interface CopilotTopicBreakdown {
+  topic_id: string;
+  title: string;
+  icon_emoji: string;
+  age_band: LearnerAgeBand;
+  levels_completed: number;
+  total_levels: number;
+  avg_accuracy: number;
+  tricky_count: number;
+  foggy_units: number;
+  fog_shield_until: string | null;
+}
+
+export interface CopilotInsights {
+  learner_id: string;
+  display_name: string;
+  username: string;
+  learner_age_band: LearnerAgeBand;
+  practice_mode: PracticeMode;
+  current_streak: number;
+  weekly_active_days: number;
+  weekly_streak_goal: number;
+  streak_freezes_remaining: number;
+  total_xp: number;
+  total_levels_completed: number;
+  average_accuracy: number;
+  active_fog_units: number;
+  activity_days: CopilotActivityDay[];
+  tricky_concepts: CopilotTrickyConcept[];
+  topic_breakdown: CopilotTopicBreakdown[];
 }
 
 export interface MistakeReviewItem {
@@ -655,6 +724,7 @@ export interface IslandTopicDto {
   island_wood: number;
   island_stone: number;
   island_shields: number;
+  fog_shield_until?: string | null;
   position_x: number;
   position_z: number;
   sort_order: number;
@@ -799,6 +869,9 @@ export type PlacementModeDraft =
       title: string;
       scale: number;
       rotation_y: number;
+      snap_to_grid?: boolean;
+      continuous?: boolean;
+      source_tab?: 'landscape' | 'nature';
     }
   | {
       mode: 'move-decor';

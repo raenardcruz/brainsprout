@@ -9,6 +9,7 @@ defineProps<{
   misconceptionNote?: string;
   buttonLabel?: string;
   title?: string;
+  cozyMode?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -23,6 +24,8 @@ const emit = defineEmits<{
     :class="
       isCorrect
         ? 'bg-[#D1FAE5] border-[#10B981] text-[#065F46]'
+        : cozyMode
+        ? 'bg-[#FEF3C7] border-[#F59E0B] text-[#92400E]'
         : 'bg-[#FEE2E2] border-[#EF4444] text-[#991B1B]'
     "
   >
@@ -32,8 +35,17 @@ const emit = defineEmits<{
         <div class="space-y-1">
           <div class="flex items-center gap-2 font-display text-xl font-bold">
             <CheckCircle2 v-if="isCorrect" class="w-6 h-6 text-[#10B981]" />
-            <AlertTriangle v-else class="w-6 h-6 text-[#EF4444]" />
-            <span>{{ title || (isCorrect ? 'Awesome!' : 'Not quite — here is why:') }}</span>
+            <AlertTriangle v-else class="w-6 h-6" :class="cozyMode ? 'text-[#D97706]' : 'text-[#EF4444]'" />
+            <span>
+              {{
+                title ||
+                (isCorrect
+                  ? 'Awesome!'
+                  : cozyMode
+                  ? "Good try — let's see why:"
+                  : 'Not quite — here is why:')
+              }}
+            </span>
           </div>
           <p class="text-sm font-bold leading-snug">{{ explanation }}</p>
           <p
@@ -48,7 +60,7 @@ const emit = defineEmits<{
       <button
         @click="emit('continue')"
         class="btn-3d px-8 py-3 text-sm shrink-0 w-full sm:w-auto"
-        :class="isCorrect ? 'btn-green' : 'btn-red'"
+        :class="isCorrect ? 'btn-green' : cozyMode ? 'btn-gold' : 'btn-red'"
       >
         {{ buttonLabel || 'Continue' }}
       </button>

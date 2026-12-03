@@ -53,6 +53,21 @@ pub const ALLOWED_DECOR_ASSETS: &[&str] = &[
     "cargo_crates",
     "glacier_crystal",
     "wooden_bridge",
+    // Roads & plazas
+    "road_straight",
+    "road_curve",
+    "road_t_junction",
+    "road_crossroad",
+    "road_plaza",
+    // Bodies of water
+    "water_pond",
+    "water_lake",
+    "water_stream_straight",
+    "water_stream_curve",
+    "water_waterfall_pool",
+    // Concrete stairs
+    "concrete_stairs",
+    "concrete_stairs_short",
 ];
 
 pub fn normalize_biome(raw: Option<&str>) -> String {
@@ -134,7 +149,7 @@ pub fn is_valid_turf_spot(biome: &str, x: f32, z: f32) -> bool {
             }
         }
         "autumn" => {
-            if ((x - 3.4).powi(2) + (z - 3.2).powi(2)).sqrt() < 2.1 {
+            if ((x - 7.44).powi(2) + (z - 3.14).powi(2)).sqrt() < 2.5 {
                 return false;
             }
         }
@@ -587,7 +602,31 @@ pub async fn ensure_user_island_initialized(
 
 #[cfg(test)]
 mod tests {
-    use super::pick_open_archipelago_spot;
+    use super::{pick_open_archipelago_spot, ALLOWED_DECOR_ASSETS};
+
+    #[test]
+    fn allows_roads_water_and_concrete_stairs() {
+        for asset in [
+            "road_straight",
+            "road_curve",
+            "road_t_junction",
+            "road_crossroad",
+            "road_plaza",
+            "water_pond",
+            "water_lake",
+            "water_stream_straight",
+            "water_stream_curve",
+            "water_waterfall_pool",
+            "concrete_stairs",
+            "concrete_stairs_short",
+        ] {
+            assert!(
+                ALLOWED_DECOR_ASSETS.contains(&asset),
+                "Missing expected landscape asset '{}' in ALLOWED_DECOR_ASSETS",
+                asset
+            );
+        }
+    }
 
     #[test]
     fn archipelago_layout_is_compact_and_non_overlapping() {

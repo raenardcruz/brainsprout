@@ -28,10 +28,10 @@
             v-if="island.island_shields > 0"
             class="shield-fog-pill"
             @click="$emit('clear-fog-shield', item.unit)"
-            title="Spend 1 Island Shield to instantly clear Fog"
+            title="Pause Fog across this island for 48 hours (busy day / vacation freeze) — your recall quiz waits for you!"
           >
             <span>🛡️</span>
-            <span>Use Shield</span>
+            <span>Pause Fog (48h)</span>
           </button>
         </div>
 
@@ -99,7 +99,9 @@
     <!-- Selected Free Nature / Prop Action Bar -->
     <div v-if="selectedDecor && !placementDraft" class="card-chunky decor-action-hud">
       <div class="decor-hud-info">
-        <span class="decor-hud-title">🌿 {{ formatDecorTitle(selectedDecor.asset_type) }}</span>
+        <span class="decor-hud-title">
+          {{ formatDecorIcon(selectedDecor.asset_type) }} {{ formatDecorTitle(selectedDecor.asset_type) }}
+        </span>
         <span class="decor-hud-sub">Free Island Object</span>
       </div>
       <div class="decor-hud-actions">
@@ -109,6 +111,25 @@
         <button type="button" class="btn-3d btn-white small" @click="handleRotateSelectedDecor">
           ↻ Rotate 45°
         </button>
+        <div class="scale-stepper" title="Adjust size">
+          <button
+            type="button"
+            class="btn-3d btn-white small step-btn"
+            :disabled="selectedDecor.scale <= 0.51"
+            @click="handleScaleSelectedDecor(-0.15)"
+          >
+            −
+          </button>
+          <span class="scale-readout">{{ selectedDecor.scale.toFixed(2) }}×</span>
+          <button
+            type="button"
+            class="btn-3d btn-white small step-btn"
+            :disabled="selectedDecor.scale >= 1.99"
+            @click="handleScaleSelectedDecor(0.15)"
+          >
+            +
+          </button>
+        </div>
         <button type="button" class="btn-3d btn-red small" @click="handleDeleteSelectedDecor">
           🗑️ Remove
         </button>
@@ -144,6 +165,7 @@
           </template>
           <template v-else>
             Click any green spot on the island to place
+            <template v-if="isDecorPlacement"> · R rotate · [ ] size · G grid</template>
           </template>
         </div>
       </div>
@@ -160,13 +182,58 @@
         </button>
 
         <button
-          v-if="placementDraft.mode === 'create-decor' || placementDraft.mode === 'move-decor'"
+          v-if="isDecorPlacement"
           type="button"
           class="btn-3d btn-white small"
           :disabled="placingBusy"
           @click="rotateGhostDecor"
+          title="Rotate (R)"
         >
-          ↻ Rotate
+          ↻ {{ rotationDegrees }}°
+        </button>
+
+        <div v-if="isDecorPlacement" class="scale-stepper" title="Adjust size ([ / ])">
+          <button
+            type="button"
+            class="btn-3d btn-white small step-btn"
+            :disabled="placingBusy || activeScale <= 0.51"
+            @click="stepGhostScale(-0.15)"
+          >
+            −
+          </button>
+          <span class="scale-readout">{{ activeScale.toFixed(2) }}×</span>
+          <button
+            type="button"
+            class="btn-3d btn-white small step-btn"
+            :disabled="placingBusy || activeScale >= 1.99"
+            @click="stepGhostScale(0.15)"
+          >
+            +
+          </button>
+        </div>
+
+        <button
+          v-if="isDecorPlacement"
+          type="button"
+          class="btn-3d btn-white small toggle-chip"
+          :class="{ active: snapToGrid }"
+          :disabled="placingBusy"
+          @click="toggleGridSnap"
+          title="Snap to 1.2m modular grid & 90° angles (G)"
+        >
+          ⊞ Grid
+        </button>
+
+        <button
+          v-if="placementDraft.mode === 'create-decor'"
+          type="button"
+          class="btn-3d btn-white small toggle-chip"
+          :class="{ active: keepPlacing }"
+          :disabled="placingBusy"
+          @click="keepPlacing = !keepPlacing"
+          title="Stay in placement mode after confirming"
+        >
+          ♾️ Chain
         </button>
 
         <button
@@ -224,11 +291,16 @@ import { buildIslandTerrain } from "../../three/islandTerrains";
 import {
   createContactShadowDisc,
   DECOR_CATALOG,
+  isModularTileAsset,
+  isRoadAsset,
+  isStairsAsset,
+  isWaterDecorAsset,
   loadBuiltInBuilding,
   loadDecorAsset,
   loadPropAsset,
   resolveBuildingModelKey,
 } from "../../three/modelLibrary";
+import { enhanceDecorWaterMeshes } from "../../three/waterShaders";
 import {
   AnimatedObjectRegistry,
   createAdaptiveResolution,
@@ -246,6 +318,7 @@ import {
   loadCustom3dModel,
   type AnimatedOcean,
 } from "../../three/sceneUtils";
+import { createSunBloomPipeline, type SunBloomController } from "../../three/sunBloom";
 
 const props = defineProps<{
   island: IslandTopicDto;
@@ -261,11 +334,22 @@ const emit = defineEmits<{
   (e: "open-structure", structure: IslandStructureDto): void;
   (e: "locked-unit-click", unit: IslandUnitDto): void;
   (e: "azimuth-change", radians: number): void;
-  (e: "confirm-placement", pos: { x: number; y: number; z: number; rotation_y?: number }): void;
+  (
+    e: "confirm-placement",
+    pos: {
+      x: number;
+      y: number;
+      z: number;
+      rotation_y?: number;
+      scale?: number;
+      keepPlacing?: boolean;
+    },
+  ): void;
   (e: "cancel-placement"): void;
   (e: "back-to-catalog"): void;
   (e: "start-move-decor", decor: IslandDecorItem): void;
   (e: "rotate-decor", decor: IslandDecorItem): void;
+  (e: "scale-decor", decor: IslandDecorItem, scale: number): void;
   (e: "delete-decor", decor: IslandDecorItem): void;
 }>();
 
@@ -301,11 +385,22 @@ const pinnedSpot = ref<{ x: number; y: number; z: number } | null>(null);
 const hoverValid = ref(false);
 const statusReason = ref<string | null>(null);
 const activeRotationY = ref(0);
+const activeScale = ref(1.0);
+const snapToGrid = ref(false);
+const keepPlacing = ref(false);
 
 const selectedDecor = computed<IslandDecorItem | null>(() => {
   if (!selectedDecorId.value) return null;
   return (props.island.decor ?? []).find((d) => d.id === selectedDecorId.value) ?? null;
 });
+
+const isDecorPlacement = computed(
+  () => props.placementDraft?.mode === "create-decor" || props.placementDraft?.mode === "move-decor",
+);
+
+const rotationDegrees = computed(() =>
+  Math.round(((activeRotationY.value * 180) / Math.PI) % 360),
+);
 
 const placementHeaderTitle = computed(() => {
   const d = props.placementDraft;
@@ -313,7 +408,9 @@ const placementHeaderTitle = computed(() => {
   if (d.mode === "create-structure") return `📍 Placing "${d.title}"`;
   if (d.mode === "move-unit") return `📍 Moving "${d.unit.title}"`;
   if (d.mode === "move-structure") return `📍 Moving "${d.structure.title}"`;
-  if (d.mode === "create-decor") return `🌿 Placing "${d.title}"`;
+  if (d.mode === "create-decor") {
+    return `${formatDecorIcon(d.asset_type)} Placing "${d.title}"`;
+  }
   return `📍 Moving "${d.title}"`;
 });
 
@@ -322,11 +419,17 @@ function formatDecorTitle(assetType: string): string {
   return found ? found.name : assetType.replace(/_/g, " ");
 }
 
+function formatDecorIcon(assetType: string): string {
+  const found = DECOR_CATALOG.find((item) => item.asset_type === assetType);
+  return found ? found.icon : "🌿";
+}
+
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
 let ocean: AnimatedOcean | null = null;
+let sunBloom: SunBloomController | null = null;
 let animationFrameId = 0;
 let islandRoot: THREE.Group | null = null;
 let disposeLighting: (() => void) | null = null;
@@ -569,6 +672,7 @@ function syncIslandScene(): void {
   unitObjects.clear();
 
   ocean?.setBiome(props.island.biome);
+  sunBloom?.setBiome(props.island.biome);
   islandRoot = buildIslandTerrain(props.island.biome, ISLAND_WATER_LEVEL);
 
   const movedUnitId =
@@ -683,14 +787,42 @@ function syncIslandScene(): void {
     dHolder.position.set(decor.position_x, decor.position_y, decor.position_z);
     dHolder.rotation.y = decor.rotation_y;
 
-    const shadowRad = decor.asset_type.startsWith("tree_") ? 0.54 * decor.scale : 0.34 * decor.scale;
-    const disc = createContactShadowDisc(shadowRad, isMoving ? 0.18 : 0.42);
-    disc.userData.isContactShadow = true;
-    dHolder.add(disc);
+    const isRoad = isRoadAsset(decor.asset_type);
+    const isWater = isWaterDecorAsset(decor.asset_type);
+    const isStairs = isStairsAsset(decor.asset_type);
+
+    if ((!isRoad && !isWater) || decor.asset_type === "water_waterfall_pool") {
+      const shadowRad = decor.asset_type.startsWith("tree_")
+        ? 0.54 * decor.scale
+        : decor.asset_type === "water_waterfall_pool"
+          ? 0.55 * decor.scale
+          : isStairs
+            ? 0.48 * decor.scale
+            : 0.34 * decor.scale;
+      const baseOpacity =
+        decor.asset_type === "water_waterfall_pool"
+          ? 0.25
+          : isStairs
+            ? 0.28
+            : 0.42;
+      const disc = createContactShadowDisc(shadowRad, isMoving ? 0.16 : baseOpacity);
+      disc.userData.isContactShadow = true;
+      dHolder.add(disc);
+    }
 
     if (selectedDecorId.value === decor.id && !props.placementDraft) {
+      const ringInner =
+        decor.asset_type === "water_lake"
+          ? 1.15 * decor.scale
+          : decor.asset_type === "road_plaza" ||
+              decor.asset_type === "water_pond" ||
+              decor.asset_type === "water_waterfall_pool"
+            ? 0.95 * decor.scale
+            : isRoad || isWater || isStairs
+              ? 0.62 * decor.scale
+              : 0.55 * decor.scale;
       const selRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.55, 0.72, 28),
+        new THREE.RingGeometry(ringInner, ringInner + 0.17, 32),
         new THREE.MeshBasicMaterial({
           color: 0xf6c445,
           transparent: true,
@@ -704,20 +836,50 @@ function syncIslandScene(): void {
       dHolder.add(selRing);
     }
 
-    void loadDecorAsset(decor.asset_type)
+    void loadDecorAsset(decor.asset_type, isWater)
       .then((obj) => {
         if (!dHolder.parent) return;
         obj.scale.setScalar(decor.scale);
-        if (isMoving) applyDimmedAppearance(obj, true);
+        if (isMoving) {
+          applyDimmedAppearance(obj, true);
+        } else if (isWater && islandRoot) {
+          enhanceDecorWaterMeshes(obj, props.island.biome, islandRoot);
+          anim.invalidate();
+        }
         dHolder.add(obj);
       })
       .catch(() => {});
 
+    let hitRadius = 0.65;
+    let hitHeight = 1.4;
+    let hitY = 0.65;
+    if (decor.asset_type === "water_lake") {
+      hitRadius = 1.15 * decor.scale;
+      hitHeight = 0.24;
+      hitY = 0.12;
+    } else if (decor.asset_type === "water_waterfall_pool") {
+      hitRadius = 0.95 * decor.scale;
+      hitHeight = 0.9 * decor.scale;
+      hitY = 0.45 * decor.scale;
+    } else if (decor.asset_type === "road_plaza" || decor.asset_type === "water_pond") {
+      hitRadius = 0.95 * decor.scale;
+      hitHeight = 0.24;
+      hitY = 0.12;
+    } else if (isRoad || isWater) {
+      hitRadius = 0.58 * decor.scale;
+      hitHeight = 0.24;
+      hitY = 0.12;
+    } else if (isStairs) {
+      hitRadius = 0.68 * decor.scale;
+      hitHeight = 1.0 * decor.scale;
+      hitY = 0.5 * decor.scale;
+    }
+
     const dHit = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.65, 0.65, 1.4, 10),
+      new THREE.CylinderGeometry(hitRadius, hitRadius, hitHeight, 12),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    dHit.position.y = 0.65;
+    dHit.position.y = hitY;
     dHolder.add(dHit);
     decorPickTargets.push({ mesh: dHit, decor });
 
@@ -904,6 +1066,19 @@ function rebuildOccupiedRings(excludeId: string | null): void {
   }
 }
 
+function updateGhostScaleVisual(): void {
+  if (ghostModelGroup) {
+    ghostModelGroup.scale.setScalar(activeScale.value);
+  }
+  if (ghostHolder) {
+    for (const child of ghostHolder.children) {
+      if (child.userData.isFootprintIndicator) {
+        child.scale.setScalar(activeScale.value);
+      }
+    }
+  }
+}
+
 async function setupPlacementMode(draft: PlacementModeDraft | null | undefined): Promise<void> {
   pinnedSpot.value = null;
   hoverValid.value = false;
@@ -920,6 +1095,26 @@ async function setupPlacementMode(draft: PlacementModeDraft | null | undefined):
 
   const isDecorMode = draft.mode === "create-decor" || draft.mode === "move-decor";
   activeRotationY.value = isDecorMode ? draft.rotation_y : 0;
+  activeScale.value =
+    draft.mode === "create-decor"
+      ? draft.scale
+      : draft.mode === "move-decor"
+        ? draft.decor.scale
+        : 1.0;
+
+  if (draft.mode === "create-decor") {
+    const modular = isModularTileAsset(draft.asset_type);
+    snapToGrid.value = draft.snap_to_grid ?? modular;
+    keepPlacing.value = draft.continuous ?? modular;
+  } else if (draft.mode === "move-decor") {
+    snapToGrid.value = isModularTileAsset(draft.decor.asset_type);
+    keepPlacing.value = false;
+  } else {
+    snapToGrid.value = false;
+    keepPlacing.value = false;
+  }
+
+  updateGhostScaleVisual();
 
   const excludeId =
     draft.mode === "move-unit"
@@ -934,10 +1129,8 @@ async function setupPlacementMode(draft: PlacementModeDraft | null | undefined):
 
   if (draft.mode === "create-decor" || draft.mode === "move-decor") {
     const assetType = draft.mode === "create-decor" ? draft.asset_type : draft.decor.asset_type;
-    const scale = draft.mode === "create-decor" ? draft.scale : draft.decor.scale;
     try {
       const loaded = await loadDecorAsset(assetType, true);
-      loaded.scale.setScalar(scale);
       holder.add(loaded);
     } catch {
       const box = new THREE.Mesh(
@@ -949,6 +1142,7 @@ async function setupPlacementMode(draft: PlacementModeDraft | null | undefined):
       holder.add(box);
     }
     holder.rotation.y = activeRotationY.value;
+    holder.scale.setScalar(activeScale.value);
   } else {
     const buildingType =
       draft.mode === "create-structure"
@@ -1044,6 +1238,22 @@ function isWaterObjectName(obj: THREE.Object3D): boolean {
   return false;
 }
 
+const downRaycaster = new THREE.Raycaster();
+const downOrigin = new THREE.Vector3();
+const downDir = new THREE.Vector3(0, -1, 0);
+
+function activePlacementAssetType(): string | null {
+  const d = props.placementDraft;
+  if (!d) return null;
+  if (d.mode === "create-decor") return d.asset_type;
+  if (d.mode === "move-decor") return d.decor.asset_type;
+  return null;
+}
+
+function isModularOrPathDecor(assetType: string): boolean {
+  return isRoadAsset(assetType) || assetType.startsWith("water_stream_") || isStairsAsset(assetType);
+}
+
 function evaluatePlacementPoint(clientX: number, clientY: number): RaycastPlacementResult {
   if (!camera || !canvasHost.value || !islandRoot) {
     return { onTerrain: false, valid: false, reason: "Move cursor over the island landmass" };
@@ -1066,15 +1276,48 @@ function evaluatePlacementPoint(clientX: number, clientY: number): RaycastPlacem
   }
 
   const hit = hits[0];
-  const x = hit.point.x;
-  const y = hit.point.y;
-  const z = hit.point.z;
+  let x = hit.point.x;
+  let y = hit.point.y;
+  let z = hit.point.z;
+  let evalObj = hit.object;
+  let evalFace = hit.face;
 
   const isDecorMode =
     props.placementDraft?.mode === "create-decor" || props.placementDraft?.mode === "move-decor";
+  const decorAssetType = activePlacementAssetType();
 
-  if (isWaterObjectName(hit.object) && !isDecorMode) {
-    return { onTerrain: true, valid: false, x, y, z, reason: "Cannot build on water" };
+  if (isDecorMode && snapToGrid.value) {
+    const sx = Math.round(x / 1.2) * 1.2;
+    const sz = Math.round(z / 1.2) * 1.2;
+    downOrigin.set(sx, 6.0, sz);
+    downRaycaster.set(downOrigin, downDir);
+    const snapHits = downRaycaster.intersectObjects(terrainTargets, true);
+    if (snapHits.length === 0) {
+      return {
+        onTerrain: true,
+        valid: false,
+        x: sx,
+        y,
+        z: sz,
+        reason: "Snap spot is off the island",
+      };
+    }
+    x = sx;
+    z = sz;
+    y = snapHits[0].point.y;
+    evalObj = snapHits[0].object;
+    evalFace = snapHits[0].face;
+  }
+
+  if (isWaterObjectName(evalObj) && (!isDecorMode || (decorAssetType && isRoadAsset(decorAssetType)))) {
+    return {
+      onTerrain: true,
+      valid: false,
+      x,
+      y,
+      z,
+      reason: isDecorMode ? "Cannot place roads on water" : "Cannot build on water",
+    };
   }
   const minY = isDecorMode ? -0.05 : 0.02;
   if (y < minY) {
@@ -1084,16 +1327,23 @@ function evaluatePlacementPoint(clientX: number, clientY: number): RaycastPlacem
     return { onTerrain: true, valid: false, x, y, z, reason: "Too close to the island edge" };
   }
 
-  if (hit.face) {
-    const worldNormal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-    if (worldNormal.y < (isDecorMode ? 0.72 : 0.85)) {
+  if (evalFace) {
+    const worldNormal = evalFace.normal.clone().transformDirection(evalObj.matrixWorld);
+    const minNormalY = !isDecorMode
+      ? 0.85
+      : decorAssetType && isStairsAsset(decorAssetType)
+        ? 0.22
+        : decorAssetType === "water_waterfall_pool"
+          ? 0.35
+          : 0.72;
+    if (worldNormal.y < minNormalY) {
       return {
         onTerrain: true,
         valid: false,
         x,
         y,
         z,
-        reason: "Slope is too steep (cliff edge)",
+        reason: minNormalY >= 0.7 ? "Slope is too steep (cliff edge)" : "Slope is too steep",
       };
     }
   }
@@ -1104,7 +1354,18 @@ function evaluatePlacementPoint(clientX: number, clientY: number): RaycastPlacem
       : props.placementDraft?.mode === "move-structure"
         ? props.placementDraft.structure.id
         : null;
-  const minBuildingDist = isDecorMode ? 0.95 : 1.35;
+  const minBuildingDist = !isDecorMode
+    ? 1.35
+    : decorAssetType && isRoadAsset(decorAssetType)
+      ? 0.78
+      : decorAssetType && isStairsAsset(decorAssetType)
+        ? 0.85
+        : decorAssetType === "water_lake"
+          ? 1.25
+          : decorAssetType && isWaterDecorAsset(decorAssetType)
+            ? 1.05
+            : 0.95;
+
   const obstacles = [
     ...props.island.units.map((u) => ({ id: u.id, x: u.position_x, z: u.position_z })),
     ...(props.island.structures ?? []).map((s) => ({ id: s.id, x: s.position_x, z: s.position_z })),
@@ -1123,12 +1384,22 @@ function evaluatePlacementPoint(clientX: number, clientY: number): RaycastPlacem
     }
   }
 
-  if (isDecorMode) {
+  if (isDecorMode && decorAssetType) {
     const movedDecorId =
       props.placementDraft?.mode === "move-decor" ? props.placementDraft.decor.id : null;
     for (const d of props.island.decor ?? []) {
       if (movedDecorId && d.id === movedDecorId) continue;
-      if (Math.hypot(d.position_x - x, d.position_z - z) < 0.55) {
+
+      const bridgeOrLilyOnWater =
+        ((decorAssetType === "wooden_bridge" || decorAssetType === "lily_pad") &&
+          isWaterDecorAsset(d.asset_type)) ||
+        (isWaterDecorAsset(decorAssetType) &&
+          (d.asset_type === "wooden_bridge" || d.asset_type === "lily_pad"));
+      if (bridgeOrLilyOnWater) continue;
+
+      const minDecorDist =
+        isModularOrPathDecor(decorAssetType) && isModularOrPathDecor(d.asset_type) ? 0.5 : 0.55;
+      if (Math.hypot(d.position_x - x, d.position_z - z) < minDecorDist) {
         return {
           onTerrain: true,
           valid: false,
@@ -1146,9 +1417,28 @@ function evaluatePlacementPoint(clientX: number, clientY: number): RaycastPlacem
 
 function rotateGhostDecor(): void {
   audio.sfx.playClick();
-  activeRotationY.value = (activeRotationY.value + Math.PI / 4) % (Math.PI * 2);
+  const step = snapToGrid.value ? Math.PI / 2 : Math.PI / 4;
+  activeRotationY.value = (activeRotationY.value + step) % (Math.PI * 2);
   if (ghostModelGroup) {
     ghostModelGroup.rotation.y = activeRotationY.value;
+  }
+}
+
+function stepGhostScale(delta: number): void {
+  audio.sfx.playClick();
+  activeScale.value = Number(Math.max(0.5, Math.min(2.0, activeScale.value + delta)).toFixed(2));
+  updateGhostScaleVisual();
+}
+
+function toggleGridSnap(): void {
+  audio.sfx.playClick();
+  snapToGrid.value = !snapToGrid.value;
+  if (snapToGrid.value) {
+    const q = Math.PI / 2;
+    activeRotationY.value = (Math.round(activeRotationY.value / q) * q) % (Math.PI * 2);
+    if (ghostModelGroup) {
+      ghostModelGroup.rotation.y = activeRotationY.value;
+    }
   }
 }
 
@@ -1164,6 +1454,15 @@ function handleRotateSelectedDecor(): void {
   if (!selectedDecor.value) return;
   audio.sfx.playClick();
   emit("rotate-decor", selectedDecor.value);
+}
+
+function handleScaleSelectedDecor(delta: number): void {
+  if (!selectedDecor.value) return;
+  audio.sfx.playClick();
+  const nextScale = Number(
+    Math.max(0.5, Math.min(2.0, selectedDecor.value.scale + delta)).toFixed(2),
+  );
+  emit("scale-decor", selectedDecor.value, nextScale);
 }
 
 function handleDeleteSelectedDecor(): void {
@@ -1182,6 +1481,13 @@ function repickSpot(): void {
   if (ghostHolder) ghostHolder.visible = false;
 }
 
+function resetPinnedSpot(): void {
+  pinnedSpot.value = null;
+  hoverValid.value = false;
+  statusReason.value = null;
+  if (ghostHolder) ghostHolder.visible = false;
+}
+
 function handleConfirmPlacement(): void {
   if (!pinnedSpot.value || props.placingBusy) return;
   const isDecorMode =
@@ -1189,6 +1495,8 @@ function handleConfirmPlacement(): void {
   emit("confirm-placement", {
     ...pinnedSpot.value,
     rotation_y: isDecorMode ? activeRotationY.value : undefined,
+    scale: isDecorMode ? activeScale.value : undefined,
+    keepPlacing: props.placementDraft?.mode === "create-decor" ? keepPlacing.value : false,
   });
 }
 
@@ -1205,6 +1513,20 @@ function handleKeyDown(ev: KeyboardEvent): void {
   } else if (ev.key === "Enter" && pinnedSpot.value && !props.placingBusy) {
     ev.preventDefault();
     handleConfirmPlacement();
+  } else if (isDecorPlacement.value && !props.placingBusy) {
+    if (ev.key === "r" || ev.key === "R") {
+      ev.preventDefault();
+      rotateGhostDecor();
+    } else if (ev.key === "[") {
+      ev.preventDefault();
+      stepGhostScale(-0.15);
+    } else if (ev.key === "]") {
+      ev.preventDefault();
+      stepGhostScale(0.15);
+    } else if (ev.key === "g" || ev.key === "G") {
+      ev.preventDefault();
+      toggleGridSnap();
+    }
   }
 }
 
@@ -1418,6 +1740,7 @@ function handleResize(): void {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
+  sunBloom?.setSize(w, h);
 }
 
 function zoomStep(factor: number): void {
@@ -1441,6 +1764,7 @@ function resetCamera(): void {
 defineExpose({
   playFogClearAnimation,
   playUpgradeAnimation,
+  resetPinnedSpot,
   zoomIn: () => zoomStep(0.82),
   zoomOut: () => zoomStep(1.22),
   resetCamera,
@@ -1458,12 +1782,13 @@ onMounted(() => {
   camera.position.copy(DEFAULT_CAMERA_POS);
 
   renderer = createRenderer(host);
-  governor = createAdaptiveResolution(renderer);
   disposeLighting = addStorybookLighting(scene, renderer, 16);
   ocean = createOcean(scene, 160, {
     biome: props.island.biome,
     waterLevel: ISLAND_WATER_LEVEL,
   });
+  sunBloom = createSunBloomPipeline(renderer, scene, camera, host, props.island.biome);
+  governor = createAdaptiveResolution(renderer, (pr) => sunBloom?.setPixelRatio(pr));
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -1492,6 +1817,7 @@ onMounted(() => {
   const footprintFill = new THREE.Mesh(new THREE.CircleGeometry(0.95, 40), footprintFillMat);
   footprintFill.rotation.x = -Math.PI / 2;
   footprintFill.position.y = 0.035;
+  footprintFill.userData.isFootprintIndicator = true;
   ghostHolder.add(footprintFill);
 
   footprintRingMat = new THREE.MeshBasicMaterial({
@@ -1504,6 +1830,7 @@ onMounted(() => {
   const footprintRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.18, 40), footprintRingMat);
   footprintRing.rotation.x = -Math.PI / 2;
   footprintRing.position.y = 0.038;
+  footprintRing.userData.isFootprintIndicator = true;
   ghostHolder.add(footprintRing);
 
   placementGroup.add(ghostHolder);
@@ -1621,7 +1948,11 @@ onMounted(() => {
       renderer.shadowMap.needsUpdate = true;
     }
     ocean?.renderDepth(renderer!, scene!, camera!);
-    renderer?.render(scene!, camera!);
+    if (sunBloom) {
+      sunBloom.render();
+    } else {
+      renderer?.render(scene!, camera!);
+    }
     updateOverlays();
   };
   animationFrameId = requestAnimationFrame(animate);
@@ -1698,6 +2029,8 @@ onBeforeUnmount(() => {
   disposeTerrainCustomResources(islandRoot);
   ocean?.dispose();
   ocean = null;
+  sunBloom?.dispose();
+  sunBloom = null;
   disposeLighting?.();
   window.removeEventListener("resize", handleResize);
   window.removeEventListener("keydown", handleKeyDown);
@@ -1724,6 +2057,8 @@ onBeforeUnmount(() => {
 }
 
 .canvas-host {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   height: 100%;
 }
@@ -2034,6 +2369,37 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   cursor: pointer;
   font-weight: 700;
+}
+
+.scale-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--bs-surface-muted);
+  border: 1.5px solid var(--bs-border);
+  border-radius: 14px;
+  padding: 2px 4px;
+}
+
+.step-btn {
+  padding: 4px 8px !important;
+  min-width: 26px;
+  border-radius: 10px !important;
+}
+
+.scale-readout {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--bs-ink-body);
+  padding: 0 4px;
+  min-width: 38px;
+  text-align: center;
+}
+
+.toggle-chip.active {
+  border-color: #10b981 !important;
+  background: #ecfdf5 !important;
+  color: #047857 !important;
 }
 
 @media (max-width: 640px) {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { X, Heart, RotateCcw, CheckCircle2 } from 'lucide-vue-next';
+import { X, Heart, RotateCcw, CheckCircle2, Sprout } from 'lucide-vue-next';
 import MultipleChoiceEx from '../components/exercises/MultipleChoiceEx.vue';
 import FillBlankEx from '../components/exercises/FillBlankEx.vue';
 import MatchPairsEx from '../components/exercises/MatchPairsEx.vue';
@@ -32,10 +32,14 @@ const mcChoice = ref<number | null>(null);
 const fillAnswers = ref<(string | null)[]>([]);
 const orderedItems = ref<string[]>([]);
 const tfChoice = ref<boolean | null>(null);
+const guidedReady = ref(false);
+const guidedConfidence = ref<'nailed' | 'mostly' | 'tricky' | null>(null);
 const checked = ref(false);
 const lastCorrect = ref(false);
 const lastExplanation = ref('');
 const lastMisconception = ref('');
+
+const isCozyMode = computed(() => (auth.user?.practice_mode ?? 'cozy') !== 'challenge');
 
 const current = computed(() => items.value[idx.value] || null);
 
@@ -46,7 +50,7 @@ const canCheck = computed(() => {
   if (ex.type === 'fill_blank') return fillAnswers.value.length > 0 && fillAnswers.value.every(Boolean);
   if (ex.type === 'order_sequence') return orderedItems.value.length > 0;
   if (ex.type === 'true_false_spot') return tfChoice.value !== null;
-  if (ex.type === 'guided_activity') return true;
+  if (ex.type === 'guided_activity') return guidedReady.value;
   return false;
 });
 
@@ -55,6 +59,8 @@ function resetInputs() {
   fillAnswers.value = [];
   orderedItems.value = [];
   tfChoice.value = null;
+  guidedReady.value = false;
+  guidedConfidence.value = null;
   checked.value = false;
 }
 
@@ -77,7 +83,7 @@ function evalEx(ex: Exercise): boolean {
   }
   if (ex.type === 'order_sequence') return ex.items.every((it, i) => orderedItems.value[i] === it);
   if (ex.type === 'true_false_spot') return tfChoice.value === ex.is_true;
-  if (ex.type === 'guided_activity') return true;
+  if (ex.type === 'guided_activity') return guidedConfidence.value !== 'tricky';
   return true;
 }
 
@@ -170,7 +176,14 @@ const tutorBottomOffsetClass = computed(() => {
           <RotateCcw class="w-4 h-4 text-[#0EA5E9] shrink-0" />
           <span class="truncate">Spaced Review ({{ Math.min(idx + 1, items.length) }}/{{ items.length }})</span>
         </div>
-        <div class="flex items-center gap-1 font-extrabold text-rose-500 shrink-0">
+        <div
+          v-if="isCozyMode"
+          class="px-2.5 py-1 rounded-full bg-emerald-100 text-[#059669] font-extrabold text-xs flex items-center gap-1 shrink-0"
+        >
+          <Sprout class="w-3.5 h-3.5" />
+          <span class="hidden sm:inline">Cozy</span>
+        </div>
+        <div v-else class="flex items-center gap-1 font-extrabold text-rose-500 shrink-0">
           <Heart class="w-5 h-5 fill-rose-500" />
           {{ auth.user?.hearts ?? 5 }}
         </div>
@@ -242,6 +255,7 @@ const tutorBottomOffsetClass = computed(() => {
           v-else-if="current.exercise_snapshot.type === 'guided_activity'"
           :exercise="current.exercise_snapshot"
           :checked="checked"
+          @ready-change="(p) => { guidedReady = p.canComplete; guidedConfidence = p.confidence; }"
         />
       </div>
     </main>
@@ -253,6 +267,7 @@ const tutorBottomOffsetClass = computed(() => {
       <div class="max-w-3xl mx-auto flex justify-end">
         <button
           v-if="current.exercise_snapshot.type === 'guided_activity'"
+          :disabled="!canCheck"
           @click="checkAnswer"
           class="btn-3d btn-green px-8 py-3 text-sm w-full sm:w-auto"
         >
@@ -273,6 +288,7 @@ const tutorBottomOffsetClass = computed(() => {
     <FeedbackBanner
       :visible="checked && !done"
       :is-correct="lastCorrect"
+      :cozy-mode="isCozyMode"
       :title="current?.exercise_snapshot.type === 'guided_activity' ? 'Exercise Completed!' : undefined"
       :explanation="lastExplanation"
       :misconception-note="lastMisconception"

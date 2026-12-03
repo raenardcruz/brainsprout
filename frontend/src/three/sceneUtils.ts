@@ -108,10 +108,10 @@ export function addStorybookLighting(
     };
   }
 
-  const hemi = new THREE.HemisphereLight(0xdcf5ff, 0x4d6b52, 0.58);
+  const hemi = new THREE.HemisphereLight(0xe6f6ff, 0x5c7054, 0.61);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xfff1cf, 2.65);
+  const sun = new THREE.DirectionalLight(0xfff0c6, 2.72);
   sun.position.set(16, 17, 13);
   sun.castShadow = true;
   sun.shadow.mapSize.width = QUALITY.shadowMapSize;

@@ -28,6 +28,7 @@ export const QUALITY = {
   maxTerrainTextureSize: IS_LOW_POWER ? 256 : 0,
   maxCustomModelTextureSize: IS_LOW_POWER ? 256 : 0,
   maxConcurrentGltfLoads: IS_LOW_POWER ? 3 : 8,
+  bloomEnabled: !IS_LOW_POWER,
 } as const;
 
 export function initialPixelRatio(): number {
@@ -96,7 +97,10 @@ export function disposeDiscardedTexture(tex: THREE.Texture): void {
 /**
  * Downscales WebGL pixel ratio in 0.25 steps when sustained frame times exceed 24 ms.
  */
-export function createAdaptiveResolution(renderer: THREE.WebGLRenderer): {
+export function createAdaptiveResolution(
+  renderer: THREE.WebGLRenderer,
+  onPixelRatioChange?: (pixelRatio: number) => void,
+): {
   tick: (now: number) => void;
   reset: () => void;
 } {
@@ -120,6 +124,7 @@ export function createAdaptiveResolution(renderer: THREE.WebGLRenderer): {
               const next = Math.max(QUALITY.minPixelRatio, current - 0.25);
               if (next !== current) {
                 renderer.setPixelRatio(next);
+                onPixelRatioChange?.(next);
               }
             }
           }

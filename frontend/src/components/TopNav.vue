@@ -16,6 +16,7 @@ import {
   Mountain,
   Menu,
   X,
+  GraduationCap,
 } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
@@ -122,12 +123,22 @@ async function handleLogout() {
           <span>Library</span>
         </RouterLink>
 
+        <RouterLink
+          to="/copilot"
+          @click="audio.sfx.playClick()"
+          class="hidden sm:inline-flex px-3 py-1.5 items-center gap-1.5 rounded-xl border-2 border-[#E2E8F0] hover:border-[#8B5CF6] hover:bg-purple-50 text-sm font-extrabold text-gray-700 hover:text-purple-700 transition-colors shrink-0"
+          title="Parent & Teacher Co-Pilot Insights"
+        >
+          <GraduationCap class="w-4 h-4 text-[#8B5CF6]" />
+          <span>Co-Pilot</span>
+        </RouterLink>
+
         <div
           class="flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-orange-50 border border-orange-200 font-extrabold text-orange-600 text-xs sm:text-sm"
-          title="Daily Streak"
+          :title="`Streak: ${auth.user.current_streak}d · Weekly Goal: ${auth.user.weekly_active_days}/${auth.user.weekly_streak_goal} days · ${auth.user.streak_freezes_remaining} Auto-Freeze(s)`"
         >
           <Flame class="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-orange-500 text-orange-500 shrink-0" />
-          <span>{{ auth.user.current_streak }}</span>
+          <span>{{ auth.user.weekly_active_days }}/{{ auth.user.weekly_streak_goal }}</span>
         </div>
 
         <div
@@ -138,9 +149,20 @@ async function handleLogout() {
           <span>{{ auth.user.total_xp }}</span>
         </div>
 
+        <RouterLink
+          v-if="auth.user.practice_mode !== 'challenge'"
+          to="/settings"
+          @click="audio.sfx.playClick()"
+          class="flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-extrabold text-[#059669] text-xs sm:text-sm"
+          title="Cozy Mode active (unlimited gentle retries). Click to configure in Settings."
+        >
+          <Sprout class="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+          <span class="hidden md:inline">Cozy</span>
+        </RouterLink>
         <div
+          v-else
           class="flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-rose-50 border border-rose-200 font-extrabold text-rose-600 text-xs sm:text-sm"
-          title="Hearts"
+          title="Challenge Mode Hearts"
         >
           <Heart class="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-rose-500 text-rose-500 shrink-0" />
           <span>{{ auth.user.hearts }}</span>
@@ -231,6 +253,15 @@ async function handleLogout() {
             >
               <Compass class="w-4 h-4 text-[#10B981]" />
               <span>Public Library</span>
+            </RouterLink>
+
+            <RouterLink
+              to="/copilot"
+              @click="audio.sfx.playClick(); mobileMenuOpen = false"
+              class="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-extrabold text-gray-700 hover:bg-purple-50 hover:text-purple-700"
+            >
+              <GraduationCap class="w-4 h-4 text-[#8B5CF6]" />
+              <span>Co-Pilot Insights</span>
             </RouterLink>
 
             <button

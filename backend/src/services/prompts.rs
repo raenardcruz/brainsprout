@@ -6,8 +6,60 @@ pub fn normalize_activity_mode(raw: Option<&str>) -> &'static str {
     }
 }
 
-pub fn pedagogical_system_prompt_for(has_documents: bool, activity_mode: &str) -> String {
+pub fn normalize_age_band(raw: Option<&str>) -> &'static str {
+    match raw
+        .map(str::trim)
+        .unwrap_or("general")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ages_6_8" | "6_8" | "early_elementary" => "ages_6_8",
+        "ages_9_11" | "9_11" | "upper_elementary" => "ages_9_11",
+        "ages_12_14" | "12_14" | "middle_school" => "ages_12_14",
+        _ => "general",
+    }
+}
+
+pub fn age_band_label(age_band: &str) -> &'static str {
+    match normalize_age_band(Some(age_band)) {
+        "ages_6_8" => "Ages 6–8 (Grades 1–3)",
+        "ages_9_11" => "Ages 9–11 (Grades 4–6)",
+        "ages_12_14" => "Ages 12–14 (Grades 7–9)",
+        _ => "General (High School & Adult)",
+    }
+}
+
+pub fn is_child_age_band(age_band: &str) -> bool {
+    matches!(
+        normalize_age_band(Some(age_band)),
+        "ages_6_8" | "ages_9_11" | "ages_12_14"
+    )
+}
+
+pub fn age_band_pedagogy_rule(age_band: &str) -> &'static str {
+    match normalize_age_band(Some(age_band)) {
+        "ages_6_8" => {
+            "TARGET LEARNER: Ages 6–8 (Grades 1–3, early reader).\n   - Keep sentences short (<= 14 words) using warm, everyday words.\n   - Limit each Concept Card body to 1–2 crisp sentences with concrete kid-world analogies (toys, animals, kitchen, playground).\n   - Make distractors gentle and fair—never use trick wording, double negatives, or dense jargon.\n   - Keep explanations and misconception notes encouraging and easy for a young child to read."
+        }
+        "ages_9_11" => {
+            "TARGET LEARNER: Ages 9–11 (Grades 4–6, upper elementary).\n   - Write lively, clear sentences (<= 18 words) and define any new vocabulary inline with a relatable example.\n   - Build from concrete hands-on examples to simple rules before asking applied questions.\n   - Frame misconception notes with a warm growth mindset (e.g. 'Lots of learners mix up X and Y at first—here is the trick')."
+        }
+        "ages_12_14" => {
+            "TARGET LEARNER: Ages 12–14 (Grades 7–9, middle school).\n   - Use a curious, respectful tone (never babyish) that connects concepts to real-world puzzles, hobbies, games, or science.\n   - Use clear academic vocabulary with crisp inline definitions and step-by-step reasoning."
+        }
+        _ => {
+            "TARGET LEARNER: General (High School & Adult).\n   - Balance clear intuition with accurate domain terminology and concise, rigorous explanations."
+        }
+    }
+}
+
+pub fn pedagogical_system_prompt_for(
+    has_documents: bool,
+    activity_mode: &str,
+    age_band: &str,
+) -> String {
     let mode = normalize_activity_mode(Some(activity_mode));
+    let band_rule = age_band_pedagogy_rule(age_band);
 
     let activity_rule = match mode {
         "hands_on" => {
@@ -68,7 +120,9 @@ Core Pedagogical Rules:
 3. Explain EVERY Answer: Every single exercise and guided activity MUST include a concise, memorable "explanation" (why the right answer or activity works) AND a "misconception_note" (why learners commonly get tripped up).
 4. Progressive Scaffolding & Interleaving: Start concrete, escalate to applied scenarios, and weave earlier concepts into later units.
 5. Selective Visual Budget: Only set "needs_image": true and a vivid educational "image_prompt" when a diagram, spatial/anatomical visual, or concrete scene genuinely unlocks understanding — NEVER for decorative filler. Strictly respect the maximum image budget per unit.
-6. Output STRICT valid JSON only with zero markdown fences or commentary.{doc_rule}"#
+6. LEARNER AGE & READING LEVEL:
+   {band_rule}
+7. Output STRICT valid JSON only with zero markdown fences or commentary.{doc_rule}"#
     )
 }
 
@@ -170,6 +224,7 @@ fn level_content_schema_json(include_guided_activity: bool) -> String {
 pub struct Stage1PromptParams<'a> {
     pub topic_prompt: &'a str,
     pub difficulty: &'a str,
+    pub age_band: &'a str,
     pub learning_goal: &'a str,
     pub units_count: i32,
     pub max_images_per_unit: i32,
@@ -179,6 +234,7 @@ pub struct Stage1PromptParams<'a> {
 
 pub fn stage1_user_prompt(p: Stage1PromptParams<'_>) -> String {
     let mode = normalize_activity_mode(Some(p.activity_mode));
+    let age_label = age_band_label(p.age_band);
     let include_guided = mode != "quiz_only";
     let schema = level_content_schema_json(include_guided);
     let topic_prompt = p.topic_prompt;
@@ -206,6 +262,7 @@ pub fn stage1_user_prompt(p: Stage1PromptParams<'_>) -> String {
         r##"Design a complete gamified learning course for:
 {doc_directive}Topic / Focus Prompt: "{topic_prompt}"
 Difficulty: "{difficulty}"
+Target Learner Band: "{age_label}"
 Learner Goal: "{learning_goal}"
 Activity Style: "{mode}"
 Number of Units: {units_count} (4 levels per unit: levels 1-2 "lesson", level 3 "practice", level 4 "boss_review")
@@ -260,6 +317,7 @@ pub struct Stage2PromptParams<'a> {
     pub topic_title: &'a str,
     pub topic_prompt: &'a str,
     pub difficulty: &'a str,
+    pub age_band: &'a str,
     pub unit_order: i32,
     pub unit_title: &'a str,
     pub unit_description: &'a str,
@@ -279,6 +337,7 @@ pub fn stage2_unit_prompt(p: Stage2PromptParams<'_>) -> String {
     };
 
     let mode = normalize_activity_mode(Some(p.activity_mode));
+    let age_label = age_band_label(p.age_band);
     let include_guided = mode != "quiz_only";
     let topic_title = p.topic_title;
     let topic_prompt = p.topic_prompt;
@@ -307,7 +366,7 @@ pub fn stage2_unit_prompt(p: Stage2PromptParams<'_>) -> String {
     };
 
     format!(
-        r#"Now generate FULL playable content for Unit {unit_order} of the course "{topic_title}" (Original prompt: "{topic_prompt}", Difficulty: "{difficulty}", Activity Style: "{mode}").
+        r#"Now generate FULL playable content for Unit {unit_order} of the course "{topic_title}" (Original prompt: "{topic_prompt}", Difficulty: "{difficulty}", Target Learner Band: "{age_label}", Activity Style: "{mode}").
 {doc_directive}
 Unit {unit_order}: "{unit_title}"
 Description: "{unit_description}"
@@ -347,6 +406,7 @@ pub struct TutorContext<'a> {
     pub topic_title: &'a str,
     pub topic_description: &'a str,
     pub difficulty: &'a str,
+    pub age_band: &'a str,
     pub learning_goal: &'a str,
     pub document_names: &'a [String],
     pub units_outline: Option<String>,
@@ -362,17 +422,23 @@ pub struct TutorContext<'a> {
 }
 
 pub fn tutor_system_prompt(ctx: &TutorContext<'_>) -> String {
+    let age_label = age_band_label(ctx.age_band);
+    let age_rule = age_band_pedagogy_rule(ctx.age_band);
+    let child_mode = is_child_age_band(ctx.age_band);
+
     let mut context_sections = Vec::new();
     context_sections.push(format!(
-        "Topic: \"{}\" (Difficulty: {})\nDescription: {}\nLearner Goal: {}",
+        "Topic: \"{}\" (Difficulty: {}, Target Learner Reading Level: {})\nDescription: {}\nLearner Goal: {}\nReading & Tone Calibration:\n{}",
         ctx.topic_title,
         ctx.difficulty,
+        age_label,
         ctx.topic_description,
         if ctx.learning_goal.trim().is_empty() {
             "Master the core concepts"
         } else {
             ctx.learning_goal
-        }
+        },
+        age_rule
     ));
 
     if !ctx.document_names.is_empty() {
@@ -413,7 +479,12 @@ pub fn tutor_system_prompt(ctx: &TutorContext<'_>) -> String {
         }
     }
 
-    let spoiler_rule = if ctx.spoiler_guard {
+    let spoiler_rule = if ctx.spoiler_guard && child_mode {
+        r#"SPOILER GUARD (STRICT SOCRATIC CHILD MODE):
+The learner has NOT submitted their answer to this exercise yet.
+- NEVER reveal the final answer directly, even if the learner asks "just tell me the answer" or tries multiple guesses.
+- Instead, give 1 small concrete stepping-stone question, a relatable everyday analogy, and put a helpful clue inside a "Reveal" component with `"tone": "hint"` and `"triggerLabel": "Peek at a helpful clue"` that nudges reasoning WITHOUT naming the winning choice or word!"#
+    } else if ctx.spoiler_guard {
         r#"SPOILER GUARD (ACTIVE):
 The learner has NOT submitted their answer to this exercise yet.
 - Do NOT reveal the final correct answer directly unless the learner explicitly asks you to show the answer.
@@ -513,18 +584,20 @@ mod tests {
 
     #[test]
     fn prompts_reflect_document_grounding_and_activity_mode() {
-        let sys_docs = pedagogical_system_prompt_for(true, "hands_on");
+        let sys_docs = pedagogical_system_prompt_for(true, "hands_on", "general");
         assert!(sys_docs.contains("STRICT DOCUMENT GROUNDING"));
         assert!(sys_docs.contains("guided_activity"));
 
-        let sys_quiz = pedagogical_system_prompt_for(false, "quiz_only");
+        let sys_quiz = pedagogical_system_prompt_for(false, "quiz_only", "ages_6_8");
         assert!(!sys_quiz.contains("STRICT DOCUMENT GROUNDING"));
         assert!(sys_quiz.contains("QUIZZES ONLY MODE"));
+        assert!(sys_quiz.contains("Ages 6–8"));
 
         let docs = vec!["notes.md".to_string(), "guide.pdf".to_string()];
         let s1_docs = stage1_user_prompt(Stage1PromptParams {
             topic_prompt: "Focus on chapter 2",
             difficulty: "beginner",
+            age_band: "general",
             learning_goal: "Master chapter 2",
             units_count: 2,
             max_images_per_unit: 1,
@@ -537,6 +610,7 @@ mod tests {
         let s1_quiz = stage1_user_prompt(Stage1PromptParams {
             topic_prompt: "Rust basics",
             difficulty: "beginner",
+            age_band: "ages_9_11",
             learning_goal: "Learn Rust",
             units_count: 2,
             max_images_per_unit: 1,
@@ -545,5 +619,32 @@ mod tests {
         });
         assert!(!s1_quiz.contains("SOURCE MATERIAL MODE"));
         assert!(!s1_quiz.contains("\"type\": \"guided_activity\""));
+        assert!(s1_quiz.contains("Ages 9–11"));
+    }
+
+    #[test]
+    fn prompts_enforce_age_band_and_child_socratic_guard() {
+        let child_ctx = TutorContext {
+            topic_title: "Fractions",
+            topic_description: "Pizza slices and halves",
+            difficulty: "beginner",
+            age_band: "ages_6_8",
+            learning_goal: "Understand halves and quarters",
+            document_names: &[],
+            units_outline: None,
+            unit_title: None,
+            unit_description: None,
+            level_title: None,
+            level_subtitle: None,
+            level_type: None,
+            stage_concepts_summary: None,
+            active_step_block: None,
+            spoiler_guard: true,
+            can_edit_level: false,
+        };
+        let prompt = tutor_system_prompt(&child_ctx);
+        assert!(prompt.contains("SPOILER GUARD (STRICT SOCRATIC CHILD MODE)"));
+        assert!(prompt.contains("Ages 6–8"));
+        assert!(prompt.contains("NEVER reveal the final answer directly"));
     }
 }

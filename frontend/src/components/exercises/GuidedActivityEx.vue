@@ -20,11 +20,27 @@ const props = defineProps<{
   checked: boolean;
 }>();
 
+const emit = defineEmits<{
+  (
+    e: 'ready-change',
+    payload: { canComplete: boolean; confidence: 'nailed' | 'mostly' | 'tricky' | null },
+  ): void;
+}>();
+
 const audio = useAudioStore();
 
 const checkedSteps = ref<Set<number>>(new Set());
 const showHint = ref(false);
 const copied = ref(false);
+const confidence = ref<'nailed' | 'mostly' | 'tricky' | null>(null);
+const reflectionNote = ref('');
+
+const allStepsChecked = computed(() => {
+  const total = props.exercise.steps?.length || 0;
+  return total === 0 || checkedSteps.value.size >= total;
+});
+
+const canComplete = computed(() => allStepsChecked.value && confidence.value !== null);
 
 watch(
   () => props.exercise.id,
@@ -32,8 +48,27 @@ watch(
     checkedSteps.value = new Set();
     showHint.value = false;
     copied.value = false;
+    confidence.value = null;
+    reflectionNote.value = '';
   },
 );
+
+watch(
+  [canComplete, confidence],
+  () => {
+    emit('ready-change', {
+      canComplete: canComplete.value,
+      confidence: confidence.value,
+    });
+  },
+  { immediate: true },
+);
+
+function pickConfidence(val: 'nailed' | 'mostly' | 'tricky') {
+  if (props.checked) return;
+  audio.sfx.playSelect();
+  confidence.value = val;
+}
 
 const normalizedCategory = computed(() =>
   (props.exercise.category || 'practice').trim().toLowerCase(),
@@ -216,6 +251,68 @@ async function copyStarterCode() {
         </div>
       </div>
 
+      <!-- Quick Self-Check & Reflection -->
+      <div class="p-3.5 rounded-2xl bg-slate-50 border-2 border-[#E2E8F0] space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+            Quick Self-Check (Required)
+          </span>
+          <span v-if="!allStepsChecked" class="text-[11px] font-bold text-amber-700">
+            Check all {{ exercise.steps?.length }} steps first
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            type="button"
+            :disabled="checked"
+            @click="pickConfidence('nailed')"
+            class="px-3 py-2.5 rounded-xl border-2 text-xs font-extrabold transition-all cursor-pointer disabled:cursor-default"
+            :class="
+              confidence === 'nailed'
+                ? 'border-[#10B981] bg-emerald-50 text-[#065F46]'
+                : 'border-[#E2E8F0] bg-white hover:border-gray-300 text-slate-700'
+            "
+          >
+            🎯 Nailed it!
+          </button>
+          <button
+            type="button"
+            :disabled="checked"
+            @click="pickConfidence('mostly')"
+            class="px-3 py-2.5 rounded-xl border-2 text-xs font-extrabold transition-all cursor-pointer disabled:cursor-default"
+            :class="
+              confidence === 'mostly'
+                ? 'border-[#0EA5E9] bg-sky-50 text-sky-900'
+                : 'border-[#E2E8F0] bg-white hover:border-gray-300 text-slate-700'
+            "
+          >
+            🌱 Mostly got it
+          </button>
+          <button
+            type="button"
+            :disabled="checked"
+            @click="pickConfidence('tricky')"
+            class="px-3 py-2.5 rounded-xl border-2 text-xs font-extrabold transition-all cursor-pointer disabled:cursor-default"
+            :class="
+              confidence === 'tricky'
+                ? 'border-[#F59E0B] bg-amber-50 text-amber-900'
+                : 'border-[#E2E8F0] bg-white hover:border-gray-300 text-slate-700'
+            "
+          >
+            🤔 Still tricky (review later)
+          </button>
+        </div>
+
+        <input
+          v-model="reflectionNote"
+          :disabled="checked"
+          type="text"
+          placeholder="What did you notice or create? (optional quick reflection)"
+          class="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-700 outline-none focus:border-[#10B981]"
+        />
+      </div>
+
       <!-- Optional Hint -->
       <div v-if="exercise.hint && !checked">
         <button
@@ -236,7 +333,12 @@ async function copyStarterCode() {
     </div>
 
     <p v-if="!checked" class="text-xs font-bold text-gray-500 text-center">
-      Complete the instructions above, then press <span class="text-[#059669] font-extrabold">Done with Exercise</span> below to continue.
+      <template v-if="canComplete">
+        Ready! Press <span class="text-[#059669] font-extrabold">Done with Exercise</span> below to continue.
+      </template>
+      <template v-else>
+        Check off all steps above and pick how it went to unlock <span class="text-[#059669] font-extrabold">Done with Exercise</span>.
+      </template>
     </p>
   </div>
 </template>

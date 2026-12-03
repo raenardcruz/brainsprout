@@ -1,6 +1,12 @@
 import * as THREE from "three";
 import type { BiomeType } from "../types";
-import { createContactShadowDisc, loadBuiltInBuilding, loadDecorAsset } from "./modelLibrary";
+import {
+  createContactShadowDisc,
+  isRoadAsset,
+  isWaterDecorAsset,
+  loadBuiltInBuilding,
+  loadDecorAsset,
+} from "./modelLibrary";
 import { QUALITY } from "./quality";
 import {
   addStorybookLighting,
@@ -24,6 +30,7 @@ interface OffscreenStudio {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   pedestalTopMat: THREE.MeshStandardMaterial;
+  shadowDisc: THREE.Mesh;
   disposeLighting: () => void;
   disposeStaticObjects: () => void;
 }
@@ -122,7 +129,15 @@ function ensureStudio(): OffscreenStudio {
     }
   };
 
-  studio = { renderer, scene, camera, pedestalTopMat, disposeLighting, disposeStaticObjects };
+  studio = {
+    renderer,
+    scene,
+    camera,
+    pedestalTopMat,
+    shadowDisc,
+    disposeLighting,
+    disposeStaticObjects,
+  };
   return studio;
 }
 
@@ -153,6 +168,10 @@ async function renderThumbnailNow(req: AssetPreviewRequest): Promise<string> {
   const st = ensureStudio();
   const biome: BiomeType = req.biome ?? "meadow";
   st.pedestalTopMat.color.setHex(BIOME_PALETTES[biome].grass);
+  st.shadowDisc.visible = !(
+    req.decorAssetType &&
+    (isRoadAsset(req.decorAssetType) || isWaterDecorAsset(req.decorAssetType))
+  );
 
   const holder = new THREE.Group();
   let localPlinth: THREE.Mesh | null = null;
@@ -213,7 +232,7 @@ async function renderThumbnailNow(req: AssetPreviewRequest): Promise<string> {
     const dist = (radius / Math.sin(fovRad * 0.5)) * 0.88;
 
     const azimuth = THREE.MathUtils.degToRad(35);
-    const elevation = THREE.MathUtils.degToRad(28);
+    const elevation = THREE.MathUtils.degToRad(size.y < 0.35 ? 40 : 28);
     const horiz = Math.cos(elevation) * dist;
 
     st.camera.position.set(

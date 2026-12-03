@@ -176,6 +176,7 @@ pub struct IslandTopicDto {
     pub island_wood: i32,
     pub island_stone: i32,
     pub island_shields: i32,
+    pub fog_shield_until: Option<DateTime<Utc>>,
     pub position_x: f32,
     pub position_z: f32,
     pub sort_order: i32,
@@ -368,7 +369,9 @@ pub struct ClearFogWithShieldResponse {
     pub topic_id: Uuid,
     pub shields_remaining: i32,
     pub next_review_at: DateTime<Utc>,
+    pub fog_shield_until: DateTime<Utc>,
     pub fog_cleared: bool,
+    pub fog_paused: bool,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]

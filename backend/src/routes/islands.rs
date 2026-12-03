@@ -35,7 +35,7 @@ use crate::{
     services::{
         ai_rate_limit::AiActionKind,
         fog::{
-            compute_fog, evaluate_review, level_reward_for_difficulty, spaced_interval_days,
+            compute_fog, evaluate_review, level_reward_for_difficulty,
             upgrade_cost_for_next_level,
         },
         gemini::{generate_json_with_documents, resolve_runtime_ai_config},
@@ -206,6 +206,7 @@ pub async fn get_archipelago_state(
         island_wood: i32,
         island_stone: i32,
         island_shields: i32,
+        fog_shield_until: Option<chrono::DateTime<Utc>>,
         island_pos_x: Option<f32>,
         island_pos_z: Option<f32>,
         island_sort_order: i32,
@@ -268,6 +269,7 @@ pub async fn get_archipelago_state(
             e.island_wood,
             e.island_stone,
             e.island_shields,
+            e.fog_shield_until,
             e.island_pos_x,
             e.island_pos_z,
             e.island_sort_order,
@@ -458,7 +460,7 @@ pub async fn get_archipelago_state(
             let last_reviewed_at = u_state.and_then(|s| s.last_reviewed_at);
             let next_review_at = u_state.and_then(|s| s.next_review_at);
 
-            let fog = compute_fog(&unit_status, next_review_at, now);
+            let fog = compute_fog(&unit_status, next_review_at, enr.fog_shield_until, now);
             if fog.is_foggy {
                 due_reviews_count += 1;
             }
@@ -545,6 +547,7 @@ pub async fn get_archipelago_state(
             island_wood: enr.island_wood,
             island_stone: enr.island_stone,
             island_shields: enr.island_shields,
+            fog_shield_until: enr.fog_shield_until,
             position_x: enr.island_pos_x.unwrap_or(0.0),
             position_z: enr.island_pos_z.unwrap_or(0.0),
             sort_order: enr.island_sort_order,
@@ -1134,7 +1137,6 @@ pub async fn clear_fog_with_shield(
     Path((topic_id, unit_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<ClearFogWithShieldResponse>, AppError> {
     let mut tx = state.pool.begin().await?;
-    let now = Utc::now();
 
     let shields: i32 = sqlx::query_scalar(
         "SELECT island_shields FROM topic_enrollments
@@ -1163,39 +1165,30 @@ pub async fn clear_fog_with_shield(
     .await?
     .ok_or_else(|| AppError::NotFound("Unit island state not found".into()))?;
 
-    let shields_remaining: i32 = sqlx::query_scalar(
+    let (shields_remaining, fog_shield_until): (i32, chrono::DateTime<Utc>) = sqlx::query_as(
         "UPDATE topic_enrollments
-         SET island_shields = island_shields - 1
+         SET island_shields = island_shields - 1,
+             fog_shield_until = GREATEST(COALESCE(fog_shield_until, NOW()), NOW()) + INTERVAL '48 hours'
          WHERE user_id = $1 AND topic_id = $2
-         RETURNING island_shields",
+         RETURNING island_shields, fog_shield_until",
     )
     .bind(auth.id)
     .bind(topic_id)
     .fetch_one(&mut *tx)
     .await?;
 
-    let interval_days = spaced_interval_days(unit_state.mastery_level.max(1));
-    let next_review_at = now + Duration::days(interval_days);
-
-    sqlx::query(
-        "UPDATE user_unit_island_state
-         SET last_reviewed_at = $2, next_review_at = $3, updated_at = NOW()
-         WHERE id = $1",
-    )
-    .bind(unit_state.id)
-    .bind(now)
-    .bind(next_review_at)
-    .execute(&mut *tx)
-    .await?;
-
+    // Do NOT advance user_unit_island_state.next_review_at: Shields pause Fog for 48 hours
+    // without skipping the spaced-repetition recall quiz.
     tx.commit().await?;
 
     Ok(Json(ClearFogWithShieldResponse {
         unit_id,
         topic_id,
         shields_remaining,
-        next_review_at,
+        next_review_at: unit_state.next_review_at.unwrap_or(fog_shield_until),
+        fog_shield_until,
         fog_cleared: true,
+        fog_paused: true,
     }))
 }
 

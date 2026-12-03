@@ -406,7 +406,7 @@ void main() {
   float specCrisp = smoothstep(0.32, 0.75, specBase) * 0.55 + specBase * 0.45;
   float sparkleNoise = valueNoise(vWorldPos.xz * 7.5 + vec2(uTime * 1.4, -uTime * 1.1));
   float sparkle = pow(max(dot(N, H), 0.0), 28.0) * smoothstep(0.74, 0.95, sparkleNoise) * 0.95;
-  waterCol += vec3(1.0, 0.97, 0.86) * (specCrisp + sparkle) * (1.0 - totalFoam * 0.6);
+  waterCol += vec3(1.0, 0.94, 0.78) * (specCrisp * 1.1 + sparkle * 1.18) * (1.0 - totalFoam * 0.6);
 
   // Translucent shallow water so submerged sandy beaches & seabed caustics shine through,
   // ramping smoothly to fully opaque in deep water so submerged shelf edges vanish cleanly.
@@ -775,7 +775,7 @@ export function createIslandBeachShelf(
   return { mesh, uniforms };
 }
 
-type InlandWaterKind = "pond" | "lagoon" | "stream";
+type InlandWaterKind = "pond" | "lagoon" | "stream" | "cascade";
 
 const INLAND_WATER_VERTEX_SHADER = /* glsl */ `
 uniform float uTime;
@@ -790,7 +790,9 @@ void main() {
   vUv = uv;
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   float ripple = sin(worldPos.x * 4.5 + uTime * 2.1) * cos(worldPos.z * 4.2 - uTime * 1.8) * 0.004;
-  if (uIsStream > 0.5) {
+  if (uIsStream > 1.5) {
+    ripple = sin(uv.y * 10.0 + uTime * 5.2 + uv.x * 4.0) * 0.003;
+  } else if (uIsStream > 0.5) {
     ripple = sin(worldPos.z * 5.2 - uTime * 3.0 + worldPos.x * 2.5) * 0.004;
   }
   worldPos.y += ripple;
@@ -826,21 +828,29 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(vec3(16.0, 17.0, 13.0));
 
-  vec2 flowOffset = uIsStream > 0.5
-    ? vec2(0.0, -uTime * 0.45)
-    : vec2(uTime * 0.14, -uTime * 0.11);
+  vec2 flowOffset = uIsStream > 1.5
+    ? vec2(0.0, uTime * 0.95)
+    : (uIsStream > 0.5
+      ? vec2(0.0, -uTime * 0.45)
+      : vec2(uTime * 0.14, -uTime * 0.11));
 
-  vec2 rUV = vWorldPos.xz * 2.8 + flowOffset * 1.4;
+  vec2 sampleXZ = uIsStream > 1.5 ? vec2(vUv.x * 2.0, vUv.y * 2.4) : vWorldPos.xz;
+  vec2 rUV = sampleXZ * 2.8 + flowOffset * 1.4;
   float rnx = valueNoise(rUV + vec2(0.06, 0.0)) - valueNoise(rUV - vec2(0.06, 0.0));
   float rnz = valueNoise(rUV + vec2(0.0, 0.06)) - valueNoise(rUV - vec2(0.0, 0.06));
   N = normalize(N + vec3(rnx * 0.22, 0.0, rnz * 0.22));
 
-  vec3 baseCol = mix(uShallowColor, uMidColor, 0.36 + 0.22 * fbm(vWorldPos.xz * 1.8 + flowOffset));
-  vec3 caustics = dualCausticsRGB(vWorldPos.xz * 1.5 + flowOffset * 0.65, uTime * 1.25);
+  vec3 baseCol = mix(uShallowColor, uMidColor, 0.36 + 0.22 * fbm(sampleXZ * 1.8 + flowOffset));
+  vec3 caustics = dualCausticsRGB(sampleXZ * 1.5 + flowOffset * 0.65, uTime * 1.25);
   baseCol += caustics * uCausticColor * 0.48;
 
-  if (uIsStream > 0.5) {
-    // Flowing glacial current streaks
+  if (uIsStream > 1.5) {
+    // Downward flowing waterfall cascade streaks + splash froth near bottom
+    float cascadeStreak = smoothstep(0.46, 0.88, fbm(vec2(vUv.x * 5.0, vUv.y * 2.5 + uTime * 2.2)));
+    float baseFroth = (1.0 - smoothstep(0.0, 0.18, vUv.y)) * 0.72;
+    baseCol = mix(baseCol, uFoamColor, clamp(cascadeStreak * 0.52 + baseFroth, 0.0, 0.92));
+  } else if (uIsStream > 0.5) {
+    // Flowing glacial / stream current streaks
     float streak = smoothstep(0.55, 0.92, fbm(vec2(vWorldPos.x * 4.5, vWorldPos.z * 1.4 - uTime * 1.35)));
     baseCol = mix(baseCol, uFoamColor, streak * 0.34);
   } else {
@@ -855,7 +865,7 @@ void main() {
 
   vec3 H = normalize(L + V);
   float spec = pow(max(dot(N, H), 0.0), 84.0) * 0.72;
-  float sparkleNoise = valueNoise(vWorldPos.xz * 9.0 + vec2(uTime * 1.6, -uTime * 1.2));
+  float sparkleNoise = valueNoise(sampleXZ * 9.0 + vec2(uTime * 1.6, -uTime * 1.2));
   float sparkle = pow(max(dot(N, H), 0.0), 22.0) * smoothstep(0.75, 0.95, sparkleNoise) * 0.65;
   baseCol += vec3(1.0, 0.97, 0.88) * (spec + sparkle);
 
@@ -873,9 +883,10 @@ function createInlandWaterMaterial(
   biome: BiomeType,
 ): { material: THREE.ShaderMaterial; uniforms: { uTime: { value: number } } } {
   const palette = WATER_BIOME_PALETTES[biome];
+  const isStreamVal = kind === "cascade" ? 2.0 : kind === "stream" ? 1.0 : 0.0;
   const uniforms = {
     uTime: { value: 0 },
-    uIsStream: { value: kind === "stream" ? 1.0 : 0.0 },
+    uIsStream: { value: isStreamVal },
     uShallowColor: { value: palette.shallowColor.clone() },
     uMidColor: { value: palette.midColor.clone() },
     uCausticColor: { value: palette.causticColor.clone() },
@@ -890,6 +901,7 @@ function createInlandWaterMaterial(
     fragmentShader: INLAND_WATER_FRAGMENT_SHADER,
     transparent: true,
     depthWrite: true,
+    side: kind === "cascade" ? THREE.DoubleSide : THREE.FrontSide,
     fog: false,
   });
   material.userData.disposeCustomResource = true;
@@ -1064,6 +1076,32 @@ export function enhanceTerrainWaterAndBeaches(
       obj.material = material;
       registerShaderUniforms(ownerGroup, uniforms);
     }
+  });
+}
+
+export function enhanceDecorWaterMeshes(
+  root: THREE.Object3D,
+  biome: BiomeType,
+  ownerGroup: THREE.Group,
+): void {
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const name = obj.name.toLowerCase();
+    let kind: InlandWaterKind | null = null;
+    if (name.includes("decor_water_cascade")) {
+      kind = "cascade";
+    } else if (name.includes("decor_water_stream")) {
+      kind = "stream";
+    } else if (name.includes("decor_water_lagoon")) {
+      kind = "lagoon";
+    } else if (name.includes("decor_water_pond")) {
+      kind = "pond";
+    }
+    if (!kind) return;
+
+    const { material, uniforms } = createInlandWaterMaterial(kind, biome);
+    obj.material = material;
+    registerShaderUniforms(ownerGroup, uniforms);
   });
 }
 

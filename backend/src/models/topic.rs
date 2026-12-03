@@ -27,6 +27,8 @@ pub struct CreateTopicRequest {
     #[serde(default)]
     pub biome: Option<String>,
     #[serde(default)]
+    pub age_band: Option<String>,
+    #[serde(default)]
     pub documents: Vec<CreateTopicDocumentInput>,
 }
 
@@ -80,6 +82,7 @@ pub struct TopicRow {
     pub updated_at: DateTime<Utc>,
     pub activity_mode: String,
     pub biome: String,
+    pub age_band: String,
     pub source_type: String,
     pub quality_score: Option<i32>,
     pub quality_report: Option<Value>,
@@ -137,6 +140,7 @@ pub struct TopicSummaryDto {
     pub learning_goal: String,
     pub activity_mode: String,
     pub biome: String,
+    pub age_band: String,
     pub source_type: String,
     pub document_count: i64,
     pub generation_status: String,
@@ -218,6 +222,7 @@ pub struct TopicDetailDto {
     pub learning_goal: String,
     pub activity_mode: String,
     pub biome: String,
+    pub age_band: String,
     pub source_type: String,
     pub generation_status: String,
     pub quality_score: Option<i32>,
@@ -265,6 +270,69 @@ pub struct SubmitLevelResponse {
     pub island_wood: i32,
     pub island_stone: i32,
     pub island_shields: i32,
+    pub weekly_active_days: i32,
+    pub weekly_streak_goal: i32,
+    pub streak_freezes_remaining: i32,
+    pub streak_freeze_used: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CopilotActivityDayDto {
+    pub date: String,
+    pub weekday: String,
+    pub active: bool,
+    pub xp_earned: i32,
+    pub levels_completed: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CopilotTrickyConceptDto {
+    pub mistake_id: Uuid,
+    pub topic_id: Uuid,
+    pub topic_title: String,
+    pub level_id: Uuid,
+    pub level_title: String,
+    pub exercise_type: String,
+    pub prompt: String,
+    pub explanation: String,
+    pub misconception_note: String,
+    pub times_missed: i32,
+    pub times_reviewed: i32,
+    pub due_now: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CopilotTopicBreakdownDto {
+    pub topic_id: Uuid,
+    pub title: String,
+    pub icon_emoji: String,
+    pub age_band: String,
+    pub levels_completed: i32,
+    pub total_levels: i64,
+    pub avg_accuracy: f32,
+    pub tricky_count: i64,
+    pub foggy_units: usize,
+    pub fog_shield_until: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CopilotInsightsResponse {
+    pub learner_id: Uuid,
+    pub display_name: String,
+    pub username: String,
+    pub learner_age_band: String,
+    pub practice_mode: String,
+    pub current_streak: i32,
+    pub weekly_active_days: i32,
+    pub weekly_streak_goal: i32,
+    pub streak_freezes_remaining: i32,
+    pub total_xp: i32,
+    pub total_levels_completed: i64,
+    pub average_accuracy: f32,
+    pub active_fog_units: usize,
+    pub activity_days: Vec<CopilotActivityDayDto>,
+    pub tricky_concepts: Vec<CopilotTrickyConceptDto>,
+    pub topic_breakdown: Vec<CopilotTopicBreakdownDto>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]

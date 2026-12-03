@@ -66,13 +66,13 @@ function populateMeadowLandmarks(group: THREE.Group): void {
 }
 
 function populateAutumnLandmarks(group: THREE.Group): void {
-  // Coastal harbor pier + docked sailboat attached to stone harbor quay (3.4, 3.2)
-  mountClayAsset(group, loadPropAsset("wooden_pier"), [4.85, 0.14, 4.95], {
-    rotY: -0.55,
+  // Coastal harbor pier + docked sailboat attached to east-southeast stone harbor quay (7.44, 3.14)
+  mountClayAsset(group, loadPropAsset("wooden_pier"), [9.58, 0.22, 4.10], {
+    rotY: 1.15,
   });
-  mountClayAsset(group, loadPropAsset("sailboat"), [6.8, -0.24, 4.75], {
+  mountClayAsset(group, loadPropAsset("sailboat"), [10.51, -0.25, 2.87], {
     scale: 1.55,
-    rotY: 0.85,
+    rotY: 1.05,
     userData: { isDockedBoat: true },
   });
 }
@@ -258,19 +258,19 @@ export function buildMiniIslandTerrain(biome: BiomeType, waterLevel = -0.26): TH
     mountClayAsset(
       group,
       loadPropAsset("wooden_pier"),
-      [4.85 * MINI_ISLAND_SCALE, 0.14 * MINI_ISLAND_SCALE + MINI_ISLAND_Y_OFFSET, 4.95 * MINI_ISLAND_SCALE],
+      [9.58 * MINI_ISLAND_SCALE, 0.22 * MINI_ISLAND_SCALE + MINI_ISLAND_Y_OFFSET, 4.10 * MINI_ISLAND_SCALE],
       {
         scale: MINI_ISLAND_SCALE,
-        rotY: -0.55,
+        rotY: 1.15,
       },
     );
     mountClayAsset(
       group,
       loadPropAsset("sailboat"),
-      [6.8 * MINI_ISLAND_SCALE, -0.21, 4.75 * MINI_ISLAND_SCALE],
+      [10.51 * MINI_ISLAND_SCALE, -0.21, 2.87 * MINI_ISLAND_SCALE],
       {
         scale: 1.55 * MINI_ISLAND_SCALE,
-        rotY: 0.75,
+        rotY: 1.05,
         userData: { isDockedBoat: true },
       },
     );

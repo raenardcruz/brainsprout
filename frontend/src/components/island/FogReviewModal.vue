@@ -127,9 +127,10 @@ onMounted(() => {
                 v-if="island.island_shields > 0 && !submitResult?.passed"
                 @click="emit('clear-fog-shield', unit)"
                 class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-100 text-[#059669] text-xs font-extrabold cursor-pointer"
+                title="Pause Fog across this island for 48 hours without skipping your recall quiz"
               >
                 <Shield class="w-3.5 h-3.5" />
-                Use Shield ({{ island.island_shields }})
+                Pause Fog 48h ({{ island.island_shields }})
               </button>
             </div>
           </div>

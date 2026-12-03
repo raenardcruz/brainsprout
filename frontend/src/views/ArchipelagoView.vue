@@ -25,6 +25,7 @@ import IslandScene from '../components/island/IslandScene.vue';
 import UnitBuildingModal from '../components/island/UnitBuildingModal.vue';
 import { useAudioStore } from '../stores/audio';
 import { useAuthStore } from '../stores/auth';
+import { isLandscapeAsset } from '../three/modelLibrary';
 import type {
   ArchipelagoStateResponse,
   BiomeType,
@@ -54,6 +55,7 @@ const reviewUnitId = ref<string | null>(null);
 const tutorUnitId = ref<string | null>(null);
 const selectedStructureId = ref<string | null>(null);
 const showBuildModal = ref(false);
+const savedBuildTab = ref<'landmarks' | 'landscape' | 'nature' | 'manage'>('landmarks');
 const placementDraft = ref<PlacementModeDraft | null>(null);
 const placingBusy = ref(false);
 const azimuthRad = ref(0);
@@ -92,6 +94,13 @@ const islands = computed(() => state.value?.islands ?? []);
 const activeIsland = computed<IslandTopicDto | null>(() => {
   if (!routeTopicId.value) return null;
   return islands.value.find((i) => i.id === routeTopicId.value) ?? null;
+});
+
+const fogShieldHoursLeft = computed(() => {
+  const until = activeIsland.value?.fog_shield_until;
+  if (!until) return 0;
+  const diffMs = new Date(until).getTime() - Date.now();
+  return diffMs > 0 ? Math.ceil(diffMs / (1000 * 60 * 60)) : 0;
 });
 
 const isOwner = computed(() => activeIsland.value?.role === 'owner');
@@ -236,7 +245,7 @@ async function handleClearFogWithShield(unit: IslandUnitDto) {
     selectedUnitId.value = null;
     reviewUnitId.value = null;
     await fetchState(true);
-    showToast(`🛡️ Island Shield cleared the Fog on "${unit.title}"!`);
+    showToast(`🛡️ Fog paused across this island for 48 hours! Your recall quizzes will wait for you.`);
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Could not use shield', 'error');
   }
@@ -268,6 +277,12 @@ function handleStartMoveUnit(unit: IslandUnitDto) {
 }
 
 function handleStartPlaceFromCatalog(draft: PlacementModeDraft) {
+  if (draft.mode === 'create-decor') {
+    savedBuildTab.value =
+      draft.source_tab ?? (isLandscapeAsset(draft.asset_type) ? 'landscape' : 'nature');
+  } else {
+    savedBuildTab.value = 'landmarks';
+  }
   showBuildModal.value = false;
   placementDraft.value = draft;
 }
@@ -291,13 +306,36 @@ async function handleRotateDecor(decor: IslandDecorItem) {
     await apiRequest(`/decor/${decor.id}`, {
       method: 'PATCH',
       body: JSON.stringify({
-        rotation_y: decor.rotation_y + Math.PI / 4,
+        position_x: decor.position_x,
+        position_y: decor.position_y,
+        position_z: decor.position_z,
+        rotation_y: (decor.rotation_y + Math.PI / 4) % (Math.PI * 2),
+        scale: decor.scale,
       }),
     });
     audio.sfx.playClick();
     await fetchState(true);
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Could not rotate prop', 'error');
+  }
+}
+
+async function handleScaleDecor(decor: IslandDecorItem, nextScale: number) {
+  try {
+    await apiRequest(`/decor/${decor.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        position_x: decor.position_x,
+        position_y: decor.position_y,
+        position_z: decor.position_z,
+        rotation_y: decor.rotation_y,
+        scale: nextScale,
+      }),
+    });
+    audio.sfx.playClick();
+    await fetchState(true);
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Could not resize object', 'error');
   }
 }
 
@@ -332,6 +370,8 @@ async function handleConfirmPlacement(pos: {
   y: number;
   z: number;
   rotation_y?: number;
+  scale?: number;
+  keepPlacing?: boolean;
 }) {
   if (!activeIsland.value || !placementDraft.value || placingBusy.value) return;
   placingBusy.value = true;
@@ -380,10 +420,17 @@ async function handleConfirmPlacement(pos: {
           position_y: pos.y,
           position_z: pos.z,
           rotation_y: pos.rotation_y ?? draft.rotation_y,
-          scale: draft.scale,
+          scale: pos.scale ?? draft.scale,
         }),
       });
-      showToast(`🌿 Placed ${draft.title}!`);
+      if (pos.keepPlacing) {
+        audio.sfx.playBuild();
+        await fetchState(true);
+        islandSceneRef.value?.resetPinnedSpot();
+        showToast(`Placed ${draft.title} — click next spot or press Esc when done`);
+        return;
+      }
+      showToast(`✨ Placed ${draft.title}!`);
     } else if (draft.mode === 'move-decor') {
       await apiRequest(`/decor/${draft.decor.id}`, {
         method: 'PATCH',
@@ -392,6 +439,7 @@ async function handleConfirmPlacement(pos: {
           position_y: pos.y,
           position_z: pos.z,
           rotation_y: pos.rotation_y ?? draft.rotation_y,
+          scale: pos.scale ?? draft.decor.scale,
         }),
       });
       showToast(`📍 Moved decor item.`);
@@ -408,7 +456,14 @@ async function handleConfirmPlacement(pos: {
 }
 
 function handleBackToCatalog() {
+  const draft = placementDraft.value;
   placementDraft.value = null;
+  if (draft?.mode === 'create-decor') {
+    savedBuildTab.value =
+      draft.source_tab ?? (isLandscapeAsset(draft.asset_type) ? 'landscape' : 'nature');
+  } else {
+    savedBuildTab.value = 'landmarks';
+  }
   showBuildModal.value = true;
 }
 </script>
@@ -483,6 +538,7 @@ function handleBackToCatalog() {
         @back-to-catalog="handleBackToCatalog"
         @start-move-decor="handleStartMoveDecor"
         @rotate-decor="handleRotateDecor"
+        @scale-decor="handleScaleDecor"
         @delete-decor="handleDeleteDecor"
       />
 
@@ -542,6 +598,13 @@ function handleBackToCatalog() {
                 <span class="hidden min-[400px]:inline">·</span>
                 <span class="text-[#059669] shrink-0">
                   {{ activeIsland.completed_levels }}/{{ activeIsland.total_levels }} ({{ activeIsland.progress_percent }}%)
+                </span>
+                <span
+                  v-if="fogShieldHoursLeft > 0"
+                  class="px-1.5 py-0.5 rounded-full bg-emerald-100 text-[#059669] shrink-0"
+                  title="Fog is paused without skipping your recall quizzes"
+                >
+                  🛡️ Paused {{ fogShieldHoursLeft }}h
                 </span>
               </div>
             </div>
@@ -879,7 +942,8 @@ function handleBackToCatalog() {
       v-if="activeIsland && showBuildModal"
       :island="activeIsland"
       :is-owner="isOwner"
-      @close="showBuildModal = false"
+      :initial-tab="savedBuildTab"
+      @close="showBuildModal = false; savedBuildTab = 'landmarks'"
       @start-place="handleStartPlaceFromCatalog"
       @delete-structure="handleDeleteStructure"
       @delete-decor="handleDeleteDecor"

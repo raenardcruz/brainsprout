@@ -27,7 +27,15 @@ import { useSettingsStore } from '../stores/settings';
 import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
 import { apiRequest, apiUpload } from '../api/client';
-import type { AdminUserSummary, AiModel, Custom3dModelDto, DiscoveredModel, UserProfile } from '../types';
+import type {
+  AdminUserSummary,
+  AiModel,
+  Custom3dModelDto,
+  DiscoveredModel,
+  LearnerAgeBand,
+  PracticeMode,
+  UserProfile,
+} from '../types';
 
 const settingsStore = useSettingsStore();
 const auth = useAuthStore();
@@ -55,6 +63,9 @@ const r2PublicBaseUrl = ref('');
 // Personal Preferences
 const displayName = ref('');
 const dailyXpGoal = ref(50);
+const learnerAgeBand = ref<LearnerAgeBand>('general');
+const practiceMode = ref<PracticeMode>('cozy');
+const weeklyStreakGoal = ref(4);
 
 // Model Manager
 const newModelId = ref('');
@@ -144,6 +155,9 @@ function hydrateForm() {
   if (auth.user) {
     displayName.value = auth.user.display_name;
     dailyXpGoal.value = auth.user.daily_xp_goal;
+    learnerAgeBand.value = auth.user.learner_age_band || 'general';
+    practiceMode.value = auth.user.practice_mode || 'cozy';
+    weeklyStreakGoal.value = auth.user.weekly_streak_goal || 4;
   }
 }
 
@@ -390,6 +404,9 @@ async function savePersonalPrefs() {
     body: JSON.stringify({
       display_name: displayName.value.trim(),
       daily_xp_goal: dailyXpGoal.value,
+      learner_age_band: learnerAgeBand.value,
+      practice_mode: practiceMode.value,
+      weekly_streak_goal: weeklyStreakGoal.value,
       sound_enabled: audio.enabled,
       sound_volume: audio.volume,
       bgm_enabled: audio.bgmEnabled,
@@ -458,6 +475,75 @@ async function savePersonalPrefs() {
             <option :value="100">Serious (100 XP / day)</option>
             <option :value="200">Insane (200 XP / day)</option>
           </select>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+            Learner Age & Reading Level
+          </label>
+          <select
+            v-model="learnerAgeBand"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm bg-white outline-none focus:border-[#10B981]"
+          >
+            <option value="ages_6_8">Ages 6–8 (Grades 1–3 · Short & Concrete)</option>
+            <option value="ages_9_11">Ages 9–11 (Grades 4–6 · Clear & Guided)</option>
+            <option value="ages_12_14">Ages 12–14 (Grades 7–9 · Curious & Applied)</option>
+            <option value="general">General (High School & Adult)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+            Weekly Consistency Goal
+          </label>
+          <select
+            v-model.number="weeklyStreakGoal"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm bg-white outline-none focus:border-[#10B981]"
+          >
+            <option :value="2">Gentle (2 days / week)</option>
+            <option :value="3">Balanced (3 days / week)</option>
+            <option :value="4">Steady (4 days / week)</option>
+            <option :value="5">School Week (5 days / week)</option>
+            <option :value="7">Daily Explorer (7 days / week)</option>
+          </select>
+          <p v-if="auth.user" class="text-[11px] font-bold text-sky-700 mt-1">
+            This week: {{ auth.user.weekly_active_days }}/{{ weeklyStreakGoal }} days · ❄️ {{ auth.user.streak_freezes_remaining }} Auto-Freeze available
+          </p>
+        </div>
+      </div>
+
+      <!-- Practice Mode Selector -->
+      <div class="space-y-2">
+        <label class="block text-xs font-extrabold uppercase text-gray-500">Practice Mode</label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            @click="practiceMode = 'cozy'; audio.sfx.playSelect()"
+            class="p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer"
+            :class="
+              practiceMode === 'cozy'
+                ? 'border-[#10B981] bg-emerald-50/70'
+                : 'border-[#E2E8F0] bg-white hover:bg-gray-50'
+            "
+          >
+            <div class="font-extrabold text-sm text-[#065F46]">🌱 Cozy Mode (Recommended for Kids)</div>
+            <div class="text-xs font-semibold text-gray-600 mt-0.5">
+              Unlimited gentle retries, helpful hints on retry, and no heart lockouts.
+            </div>
+          </button>
+          <button
+            type="button"
+            @click="practiceMode = 'challenge'; audio.sfx.playSelect()"
+            class="p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer"
+            :class="
+              practiceMode === 'challenge'
+                ? 'border-rose-400 bg-rose-50/70'
+                : 'border-[#E2E8F0] bg-white hover:bg-gray-50'
+            "
+          >
+            <div class="font-extrabold text-sm text-rose-800">❤️ Challenge Mode</div>
+            <div class="text-xs font-semibold text-gray-600 mt-0.5">
+              5 hearts per level for high-stakes mastery practice.
+            </div>
+          </button>
         </div>
       </div>
 

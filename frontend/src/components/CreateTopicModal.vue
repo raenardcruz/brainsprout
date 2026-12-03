@@ -17,8 +17,14 @@ import {
 } from 'lucide-vue-next';
 import SproutMascot from './SproutMascot.vue';
 import { useTopicsStore } from '../stores/topics';
+import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
-import type { ActivityMode, GenerationJobSnapshot, TopicDocumentUploadInput } from '../types';
+import type {
+  ActivityMode,
+  GenerationJobSnapshot,
+  LearnerAgeBand,
+  TopicDocumentUploadInput,
+} from '../types';
 
 const MAX_FILES = 5;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -39,11 +45,20 @@ const emit = defineEmits<{
 }>();
 
 const topicsStore = useTopicsStore();
+const auth = useAuthStore();
 const audio = useAudioStore();
 
 const prompt = ref('');
 const difficulty = ref<'beginner' | 'intermediate' | 'advanced'>('beginner');
+const ageBand = ref<LearnerAgeBand>(auth.user?.learner_age_band || 'general');
 const activityMode = ref<ActivityMode>('auto');
+
+const ageBandOptions: { value: LearnerAgeBand; label: string }[] = [
+  { value: 'ages_6_8', label: 'Ages 6–8' },
+  { value: 'ages_9_11', label: 'Ages 9–11' },
+  { value: 'ages_12_14', label: 'Ages 12–14' },
+  { value: 'general', label: 'General' },
+];
 const learningGoal = ref('');
 const unitsCount = ref(3);
 const tags = ref<string[]>([]);
@@ -98,6 +113,7 @@ watch(
       jobSnapshot.value = null;
       loading.value = false;
       prompt.value = props.initialPrompt || '';
+      ageBand.value = auth.user?.learner_age_band || 'general';
       tags.value = [];
       tagInput.value = '';
       isPublic.value = false;
@@ -284,6 +300,7 @@ async function submit() {
     const initial = await topicsStore.startTopicGenerationJob({
       prompt: cleanPrompt,
       difficulty: difficulty.value,
+      age_band: ageBand.value,
       learning_goal: learningGoal.value.trim() || 'Deep understanding and long-term recall',
       units_count: unitsCount.value,
       activity_mode: activityMode.value,
@@ -563,6 +580,28 @@ async function submit() {
             "
             class="w-full px-4 py-3 rounded-2xl border-2 border-[#E2E8F0] focus:border-[#10B981] outline-none font-bold text-base"
           />
+        </div>
+
+        <div>
+          <label class="block text-sm font-extrabold uppercase tracking-wide text-gray-500 mb-1.5">
+            Reading & Age Level
+          </label>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
+            <button
+              v-for="opt in ageBandOptions"
+              :key="opt.value"
+              type="button"
+              @click="ageBand = opt.value; audio.sfx.playSelect()"
+              class="py-2 px-2 rounded-2xl border-2 font-extrabold text-xs cursor-pointer transition-all truncate"
+              :class="
+                ageBand === opt.value
+                  ? 'border-[#8B5CF6] bg-purple-50 text-purple-800'
+                  : 'border-[#E2E8F0] bg-white text-gray-600 hover:bg-gray-50'
+              "
+            >
+              {{ opt.label }}
+            </button>
+          </div>
         </div>
 
         <div>

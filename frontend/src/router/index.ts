@@ -11,6 +11,7 @@ import SettingsView from '../views/SettingsView.vue';
 import LibraryView from '../views/LibraryView.vue';
 import ArchipelagoView from '../views/ArchipelagoView.vue';
 import LessonStudioView from '../views/LessonStudioView.vue';
+import CopilotInsightsView from '../views/CopilotInsightsView.vue';
 import { useAudioStore } from '../stores/audio';
 
 const router = createRouter({
@@ -28,6 +29,7 @@ const router = createRouter({
     { path: '/topics/:id/review', name: 'topic-review', component: MistakeReviewView },
     { path: '/review', name: 'global-review', component: MistakeReviewView },
     { path: '/share/:code', name: 'share-accept', component: ShareAcceptView },
+    { path: '/copilot', name: 'copilot', component: CopilotInsightsView },
     { path: '/settings', name: 'settings', component: SettingsView },
   ],
 });
@@ -48,13 +50,10 @@ router.beforeEach(async (to) => {
 });
 
 router.afterEach((to) => {
+  const auth = useAuthStore();
   const audio = useAudioStore();
-  const inIsland = to.name === 'archipelago' || to.name === 'topic-island';
-  if (inIsland && audio.bgmEnabled) {
-    audio.sfx.startBgm();
-  } else if (!inIsland) {
-    audio.sfx.stopBgm();
-  }
+  const shouldPlayBgm = Boolean(auth.user) && to.name !== 'auth';
+  audio.sfx.setBgmActive(shouldPlayBgm);
 });
 
 export default router;

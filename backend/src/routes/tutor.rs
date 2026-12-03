@@ -530,11 +530,24 @@ pub async fn ask_tutor(
     }
 
     let can_edit_level = level_row.is_some() && (topic.creator_id == auth.id || auth.is_admin);
+    let user_age_band: String =
+        sqlx::query_scalar("SELECT learner_age_band FROM users WHERE id = $1")
+            .bind(auth.id)
+            .fetch_optional(&state.pool)
+            .await
+            .unwrap_or(None)
+            .unwrap_or_else(|| "general".to_string());
+    let effective_age_band = if topic.age_band != "general" {
+        topic.age_band.as_str()
+    } else {
+        user_age_band.as_str()
+    };
 
     let ctx = TutorContext {
         topic_title: &topic.title,
         topic_description: &topic.description,
         difficulty: &topic.difficulty,
+        age_band: effective_age_band,
         learning_goal: &topic.learning_goal,
         document_names: &doc_names,
         units_outline,
@@ -821,6 +834,7 @@ mod tests {
             topic_title: "Rust Basics",
             topic_description: "Ownership and borrowing",
             difficulty: "beginner",
+            age_band: "general",
             learning_goal: "Write safe Rust",
             document_names: &[],
             units_outline: None,

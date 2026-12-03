@@ -18,7 +18,13 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { BiomeType } from "../../types";
-import { createContactShadowDisc, loadBuiltInBuilding, loadDecorAsset } from "../../three/modelLibrary";
+import {
+  createContactShadowDisc,
+  isRoadAsset,
+  isWaterDecorAsset,
+  loadBuiltInBuilding,
+  loadDecorAsset,
+} from "../../three/modelLibrary";
 import { initialPixelRatio, QUALITY } from "../../three/quality";
 import {
   addStorybookLighting,
@@ -123,7 +129,7 @@ function frameAsset(holder: THREE.Group): void {
   const dist = (radius / Math.sin(fovRad * 0.5)) * 0.92;
 
   const azimuth = THREE.MathUtils.degToRad(34);
-  const elevation = THREE.MathUtils.degToRad(26);
+  const elevation = THREE.MathUtils.degToRad(size.y < 0.35 ? 40 : 26);
   const horiz = Math.cos(elevation) * dist;
 
   controls.target.set(center.x, center.y * 0.95, center.z);
@@ -144,6 +150,12 @@ async function loadPreviewModel(): Promise<void> {
 
   if (pedestalTopMat) {
     pedestalTopMat.color.setHex(BIOME_PALETTES[props.biome].grass);
+  }
+  if (shadowDisc) {
+    shadowDisc.visible = !(
+      props.decorAssetType &&
+      (isRoadAsset(props.decorAssetType) || isWaterDecorAsset(props.decorAssetType))
+    );
   }
 
   const holder = new THREE.Group();

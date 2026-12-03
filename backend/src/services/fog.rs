@@ -20,12 +20,16 @@ pub struct ReviewOutcome {
 }
 
 /// Computes dynamic Fog of Forgetting presence and intensity for a mastered unit building.
+/// When an island has an active `fog_shield_until` (> `now`), Fog is paused without skipping
+/// the underlying spaced-repetition `next_review_at` schedule.
 pub fn compute_fog(
     status: &str,
     next_review_at: Option<DateTime<Utc>>,
+    fog_shield_until: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> FogStatus {
-    if status != "built" {
+    let shield_active = fog_shield_until.map(|until| until > now).unwrap_or(false);
+    if status != "built" || shield_active {
         return FogStatus {
             is_foggy: false,
             fog_intensity: 0.0,
@@ -147,19 +151,37 @@ mod tests {
     #[test]
     fn fog_boundaries_and_scaling() {
         let now = Utc::now();
-        let at_due = compute_fog("built", Some(now), now);
+        let at_due = compute_fog("built", Some(now), None, now);
         assert!(!at_due.is_foggy);
 
-        let just_due = compute_fog("built", Some(now - Duration::seconds(1)), now);
+        let just_due = compute_fog("built", Some(now - Duration::seconds(1)), None, now);
         assert!(just_due.is_foggy);
         assert!((just_due.fog_intensity - 0.35).abs() < 0.001);
 
-        let full_overdue = compute_fog("built", Some(now - Duration::hours(72)), now);
+        let full_overdue = compute_fog("built", Some(now - Duration::hours(72)), None, now);
         assert!(full_overdue.is_foggy);
         assert!((full_overdue.fog_intensity - 1.0).abs() < 0.0001);
 
-        let ready = compute_fog("ready", Some(now - Duration::hours(48)), now);
+        let ready = compute_fog("ready", Some(now - Duration::hours(48)), None, now);
         assert!(!ready.is_foggy);
+    }
+
+    #[test]
+    fn fog_shield_pauses_fog_without_skipping_review() {
+        let now = Utc::now();
+        let overdue_review = Some(now - Duration::hours(36));
+        let shield_until = Some(now + Duration::hours(24));
+
+        // While shield is active, fog is paused
+        let paused = compute_fog("built", overdue_review, shield_until, now);
+        assert!(!paused.is_foggy);
+        assert_eq!(paused.fog_intensity, 0.0);
+
+        // Once shield expires, the untouched next_review_at causes fog to resume
+        let after_expiry = now + Duration::hours(25);
+        let resumed = compute_fog("built", overdue_review, shield_until, after_expiry);
+        assert!(resumed.is_foggy);
+        assert!(resumed.overdue_hours >= 60.0);
     }
 
     #[test]

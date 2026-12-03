@@ -1,6 +1,14 @@
 // Procedural Web Audio API Game Sound Synthesizer + Cozy Island BGM for BrainSprout
 // Ultra-low latency SFX + optional looping island BGM with Web Audio fallback.
 
+function safeSetAudioVolume(audio: HTMLAudioElement, vol: number): void {
+  try {
+    audio.volume = Math.min(1, Math.max(0, vol));
+  } catch {
+    // Ignore read-only volume exceptions on mobile browsers (e.g. iOS Safari)
+  }
+}
+
 class GameSoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
@@ -8,62 +16,134 @@ class GameSoundEngine {
   private bgmEnabled = false;
   private bgmVolume = 0.35;
   private bgmAudio: HTMLAudioElement | null = null;
-  private bgmAttempted = false;
+  private bgmActive = false;
+  private bgmUnlockBound = false;
+
+  constructor() {
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      const handlePauseForBackground = () => {
+        if (this.bgmAudio && !this.bgmAudio.paused) {
+          this.bgmAudio.pause();
+        }
+      };
+
+      const handleVisibilityChange = () => {
+        if (document.hidden) {
+          handlePauseForBackground();
+        } else if (this.bgmActive && this.bgmEnabled) {
+          this.syncBgmPlayback();
+        }
+      };
+
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('pagehide', handlePauseForBackground);
+    }
+  }
 
   public configure(enabled: boolean, volume: number) {
     this.enabled = enabled;
     this.volume = Math.max(0, Math.min(1, volume));
   }
 
-  public configureBgm(enabled: boolean, volume: number) {
-    this.bgmEnabled = enabled;
-    this.bgmVolume = Math.max(0, Math.min(1, volume));
-    if (this.bgmAudio) {
-      this.bgmAudio.volume = this.bgmVolume;
-    }
-    if (this.bgmEnabled) {
-      this.startBgm();
-    } else {
-      this.stopBgm();
-    }
-  }
-
-  public startBgm() {
-    if (!this.bgmEnabled || typeof window === 'undefined') return;
+  private ensureBgmAudio(): HTMLAudioElement | null {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
     if (!this.bgmAudio) {
       const audio = new Audio();
       audio.loop = true;
-      audio.volume = this.bgmVolume;
+      audio.preload = 'none';
+      (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+      audio.setAttribute('playsinline', '');
+      safeSetAudioVolume(audio, this.bgmEnabled ? this.bgmVolume : 0);
+
       // Prefer webm if supported, fallback to m4a
-      if (audio.canPlayType('audio/webm; codecs="opus"') || audio.canPlayType('audio/webm')) {
-        audio.src = '/audio/bgm.webm';
-      } else {
-        audio.src = '/audio/bgm.m4a';
-      }
+      const supportsWebm =
+        audio.canPlayType('audio/webm; codecs="opus"') !== '' ||
+        audio.canPlayType('audio/webm') !== '';
+      const primarySrc = supportsWebm ? '/audio/bgm.webm' : '/audio/bgm.m4a';
+      const fallbackSrc = supportsWebm ? '/audio/bgm.m4a' : '/audio/bgm.webm';
+      audio.src = primarySrc;
+
+      let triedFallback = false;
+      audio.addEventListener(
+        'error',
+        () => {
+          if (triedFallback) return;
+          triedFallback = true;
+          audio.src = fallbackSrc;
+          if (
+            this.bgmActive &&
+            this.bgmEnabled &&
+            (typeof document === 'undefined' || !document.hidden)
+          ) {
+            this.syncBgmPlayback();
+          }
+        },
+        { once: true },
+      );
+
       this.bgmAudio = audio;
     }
-    this.bgmAudio.volume = this.bgmVolume;
-    if (this.bgmAudio.paused) {
-      this.bgmAudio.play().catch(() => {
-        // Browser autoplay policy may wait for user interaction
-        if (!this.bgmAttempted) {
-          this.bgmAttempted = true;
-          const resume = () => {
-            if (this.bgmEnabled && this.bgmAudio?.paused) {
-              this.bgmAudio.play().catch(() => {});
-            }
-            window.removeEventListener('pointerdown', resume);
-          };
-          window.addEventListener('pointerdown', resume, { once: true });
+    return this.bgmAudio;
+  }
+
+  private bindBgmUnlockRetry(): void {
+    if (this.bgmUnlockBound || typeof window === 'undefined') return;
+    this.bgmUnlockBound = true;
+    const retry = () => {
+      this.bgmUnlockBound = false;
+      window.removeEventListener('pointerdown', retry);
+      window.removeEventListener('keydown', retry);
+      if (this.bgmActive && this.bgmEnabled) {
+        this.syncBgmPlayback();
+      }
+    };
+    window.addEventListener('pointerdown', retry, { once: true });
+    window.addEventListener('keydown', retry, { once: true });
+  }
+
+  private syncBgmPlayback(): void {
+    if (this.bgmActive && this.bgmEnabled) {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const audio = this.ensureBgmAudio();
+      if (!audio) return;
+      safeSetAudioVolume(audio, this.bgmVolume);
+      audio.muted = false;
+      if (audio.paused) {
+        const playPromise = audio.play();
+        if (playPromise) {
+          playPromise.catch(() => {
+            // Browser autoplay policy may wait for user interaction
+            this.bindBgmUnlockRetry();
+          });
         }
-      });
+      }
+    } else if (this.bgmAudio) {
+      if (!this.bgmAudio.paused) {
+        this.bgmAudio.pause();
+      }
+      if (!this.bgmActive) {
+        this.bgmAudio.currentTime = 0;
+      }
     }
   }
 
+  public configureBgm(enabled: boolean, volume: number) {
+    this.bgmEnabled = enabled;
+    this.bgmVolume = Math.max(0, Math.min(1, volume));
+    this.syncBgmPlayback();
+  }
+
+  public setBgmActive(active: boolean) {
+    this.bgmActive = active;
+    this.syncBgmPlayback();
+  }
+
+  public startBgm() {
+    this.setBgmActive(true);
+  }
+
   public stopBgm() {
-    if (this.bgmAudio && !this.bgmAudio.paused) {
-      this.bgmAudio.pause();
-    }
+    this.setBgmActive(false);
   }
 
   private ensureContext(): AudioContext | null {

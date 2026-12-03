@@ -1,8 +1,9 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     Json,
 };
-use chrono::Utc;
+use chrono::{Datelike, Duration, NaiveDate, Utc};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -12,15 +13,18 @@ use crate::{
     models::{
         curriculum::LevelContentJson,
         topic::{
-            LevelRow, MistakeReviewDto, ReviewMistakeRequest, ReviewMistakeResponse,
-            SubmitLevelRequest, SubmitLevelResponse,
+            CopilotActivityDayDto, CopilotInsightsResponse, CopilotTopicBreakdownDto,
+            CopilotTrickyConceptDto, LevelRow, MistakeReviewDto, ReviewMistakeRequest,
+            ReviewMistakeResponse, SubmitLevelRequest, SubmitLevelResponse,
         },
         user::UserRow,
     },
     services::{
-        fog::level_reward_for_difficulty,
+        fog::{compute_fog, level_reward_for_difficulty},
         island_layout::ensure_user_island_initialized,
-        spaced_repetition::{calculate_level_rewards, compute_streak, next_sm2_schedule},
+        spaced_repetition::{
+            calculate_level_rewards, compute_streak_with_grace, next_sm2_schedule,
+        },
     },
     state::AppState,
 };
@@ -183,18 +187,56 @@ pub async fn submit_level(
         .await?;
 
     let today = Utc::now().date_naive();
-    let (new_streak, new_longest) = compute_streak(
+    let streak_outcome = compute_streak_with_grace(
         user.current_streak,
         user.longest_streak,
         user.last_active_date,
         today,
+        user.streak_freezes_remaining,
     );
     let xp_to_add = if was_already_completed {
         (xp_earned / 2).max(5)
     } else {
         xp_earned
     };
-    let next_hearts = req.hearts_remaining.clamp(1, 5);
+
+    sqlx::query(
+        r#"
+        INSERT INTO user_activity_days (user_id, activity_date, xp_earned, levels_completed)
+        VALUES ($1, $2, $3, 1)
+        ON CONFLICT (user_id, activity_date)
+        DO UPDATE SET
+            xp_earned = user_activity_days.xp_earned + EXCLUDED.xp_earned,
+            levels_completed = user_activity_days.levels_completed + 1
+        "#,
+    )
+    .bind(auth.id)
+    .bind(today)
+    .bind(xp_to_add)
+    .execute(&mut *tx)
+    .await?;
+
+    let week_cutoff = today - Duration::days(6);
+    let (weekly_active_days_i64,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM user_activity_days WHERE user_id = $1 AND activity_date >= $2",
+    )
+    .bind(auth.id)
+    .bind(week_cutoff)
+    .fetch_one(&mut *tx)
+    .await?;
+    let weekly_active_days = weekly_active_days_i64 as i32;
+
+    let next_freezes = if weekly_active_days >= user.weekly_streak_goal {
+        streak_outcome.freezes_remaining.max(1).min(2)
+    } else {
+        streak_outcome.freezes_remaining
+    };
+
+    let next_hearts = if user.practice_mode != "challenge" {
+        5
+    } else {
+        req.hearts_remaining.clamp(1, 5)
+    };
 
     let updated_user: UserRow = sqlx::query_as(
         r#"
@@ -203,21 +245,24 @@ pub async fn submit_level(
             current_streak = $3,
             longest_streak = $4,
             last_active_date = $5,
-            hearts = $6
+            hearts = $6,
+            streak_freezes_remaining = $7
         WHERE id = $1
         RETURNING *
         "#,
     )
     .bind(auth.id)
     .bind(xp_to_add)
-    .bind(new_streak)
-    .bind(new_longest)
+    .bind(streak_outcome.current_streak)
+    .bind(streak_outcome.longest_streak)
     .bind(today)
     .bind(next_hearts)
+    .bind(next_freezes)
     .fetch_one(&mut *tx)
     .await?;
 
-    // Queue missed exercises into spaced repetition deck
+    // Queue missed exercises into spaced repetition deck, and resolve any previously missed
+    // exercises in this level that the learner answered cleanly on this run.
     let mut queued_mistakes = 0usize;
     if let Some(content_val) = level.content_json {
         if let Ok(content) = serde_json::from_value::<LevelContentJson>(content_val) {
@@ -228,15 +273,16 @@ pub async fn submit_level(
                         r#"
                         INSERT INTO user_mistake_reviews (
                             id, user_id, topic_id, level_id, exercise_id, exercise_snapshot,
-                            times_missed, interval_days, ease_factor, next_review_at, last_missed_at
+                            times_missed, interval_days, ease_factor, next_review_at, last_missed_at, resolved
                         )
-                        VALUES ($1, $2, $3, $4, $5, $6, 1, 1, 2.5, NOW(), NOW())
+                        VALUES ($1, $2, $3, $4, $5, $6, 1, 1, 2.5, NOW(), NOW(), FALSE)
                         ON CONFLICT (user_id, level_id, exercise_id)
                         DO UPDATE SET
                             times_missed = user_mistake_reviews.times_missed + 1,
                             interval_days = 1,
                             next_review_at = NOW(),
                             last_missed_at = NOW(),
+                            resolved = FALSE,
                             exercise_snapshot = EXCLUDED.exercise_snapshot
                         "#,
                     )
@@ -249,6 +295,26 @@ pub async fn submit_level(
                     .execute(&mut *tx)
                     .await?;
                     queued_mistakes += 1;
+                }
+            }
+
+            for ex in &content.exercises {
+                let ex_id = ex.id();
+                if !req.missed_exercise_ids.iter().any(|id| id == ex_id) {
+                    sqlx::query(
+                        r#"
+                        UPDATE user_mistake_reviews
+                        SET resolved = TRUE,
+                            times_reviewed = times_reviewed + 1,
+                            next_review_at = GREATEST(next_review_at, NOW() + INTERVAL '3 days')
+                        WHERE user_id = $1 AND level_id = $2 AND exercise_id = $3 AND resolved = FALSE
+                        "#,
+                    )
+                    .bind(auth.id)
+                    .bind(level_id)
+                    .bind(ex_id)
+                    .execute(&mut *tx)
+                    .await?;
                 }
             }
         }
@@ -273,6 +339,10 @@ pub async fn submit_level(
         island_wood,
         island_stone,
         island_shields,
+        weekly_active_days,
+        weekly_streak_goal: updated_user.weekly_streak_goal,
+        streak_freezes_remaining: updated_user.streak_freezes_remaining,
+        streak_freeze_used: streak_outcome.freeze_used,
     }))
 }
 
@@ -358,31 +428,86 @@ pub async fn review_mistake(
         Utc::now(),
     );
 
-    sqlx::query(
-        r#"
-        UPDATE user_mistake_reviews
-        SET times_reviewed = times_reviewed + 1,
-            interval_days = $2,
-            ease_factor = $3,
-            next_review_at = $4
-        WHERE id = $1
-        "#,
-    )
-    .bind(row.id)
-    .bind(next_interval)
-    .bind(next_ease)
-    .bind(next_review_at)
-    .execute(&state.pool)
-    .await?;
+    if req.was_correct {
+        sqlx::query(
+            r#"
+            UPDATE user_mistake_reviews
+            SET times_reviewed = times_reviewed + 1,
+                interval_days = $2,
+                ease_factor = $3,
+                next_review_at = $4,
+                resolved = TRUE
+            WHERE id = $1
+            "#,
+        )
+        .bind(row.id)
+        .bind(next_interval)
+        .bind(next_ease)
+        .bind(next_review_at)
+        .execute(&state.pool)
+        .await?;
+    } else {
+        sqlx::query(
+            r#"
+            UPDATE user_mistake_reviews
+            SET times_reviewed = times_reviewed + 1,
+                times_missed = times_missed + 1,
+                last_missed_at = NOW(),
+                interval_days = $2,
+                ease_factor = $3,
+                next_review_at = $4,
+                resolved = FALSE
+            WHERE id = $1
+            "#,
+        )
+        .bind(row.id)
+        .bind(next_interval)
+        .bind(next_ease)
+        .bind(next_review_at)
+        .execute(&state.pool)
+        .await?;
+    }
 
     let xp_earned = if req.was_correct { 10 } else { 2 };
     let heart_delta = if req.was_correct { 1 } else { 0 };
+    let today = Utc::now().date_naive();
+
+    let user: UserRow = sqlx::query_as("SELECT * FROM users WHERE id = $1")
+        .bind(auth.id)
+        .fetch_one(&state.pool)
+        .await?;
+    let streak_outcome = compute_streak_with_grace(
+        user.current_streak,
+        user.longest_streak,
+        user.last_active_date,
+        today,
+        user.streak_freezes_remaining,
+    );
+
+    let _ = sqlx::query(
+        r#"
+        INSERT INTO user_activity_days (user_id, activity_date, xp_earned, levels_completed)
+        VALUES ($1, $2, $3, 0)
+        ON CONFLICT (user_id, activity_date)
+        DO UPDATE SET
+            xp_earned = user_activity_days.xp_earned + EXCLUDED.xp_earned
+        "#,
+    )
+    .bind(auth.id)
+    .bind(today)
+    .bind(xp_earned)
+    .execute(&state.pool)
+    .await;
 
     let (hearts,): (i32,) = sqlx::query_as(
         r#"
         UPDATE users
         SET total_xp = total_xp + $2,
-            hearts = LEAST(5, hearts + $3)
+            hearts = LEAST(5, hearts + $3),
+            current_streak = $4,
+            longest_streak = $5,
+            last_active_date = $6,
+            streak_freezes_remaining = $7
         WHERE id = $1
         RETURNING hearts
         "#,
@@ -390,6 +515,10 @@ pub async fn review_mistake(
     .bind(auth.id)
     .bind(xp_earned)
     .bind(heart_delta)
+    .bind(streak_outcome.current_streak)
+    .bind(streak_outcome.longest_streak)
+    .bind(today)
+    .bind(streak_outcome.freezes_remaining)
     .fetch_one(&state.pool)
     .await?;
 
@@ -451,4 +580,277 @@ pub async fn refill_hearts(
             .fetch_one(&state.pool)
             .await?;
     Ok(Json(json!({ "hearts": hearts })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CopilotQuery {
+    pub user_id: Option<Uuid>,
+}
+
+pub async fn get_copilot_insights(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(q): Query<CopilotQuery>,
+) -> Result<Json<CopilotInsightsResponse>, AppError> {
+    let target_user_id = match q.user_id {
+        Some(uid) if uid != auth.id => {
+            if !auth.is_admin {
+                return Err(AppError::Forbidden(
+                    "Only admins/teachers can inspect another learner's Co-Pilot insights"
+                        .to_string(),
+                ));
+            }
+            uid
+        }
+        _ => auth.id,
+    };
+
+    let learner: UserRow = sqlx::query_as("SELECT * FROM users WHERE id = $1")
+        .bind(target_user_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Learner not found".to_string()))?;
+
+    let now = Utc::now();
+    let today = now.date_naive();
+    let week_start = today - Duration::days(6);
+
+    #[derive(sqlx::FromRow)]
+    struct DayRow {
+        activity_date: NaiveDate,
+        xp_earned: i32,
+        levels_completed: i32,
+    }
+
+    let day_rows: Vec<DayRow> = sqlx::query_as(
+        r#"
+        SELECT activity_date, xp_earned, levels_completed
+        FROM user_activity_days
+        WHERE user_id = $1 AND activity_date >= $2
+        ORDER BY activity_date ASC
+        "#,
+    )
+    .bind(target_user_id)
+    .bind(week_start)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let mut activity_days = Vec::with_capacity(7);
+    let mut weekly_active_days = 0i32;
+    for offset in 0..7 {
+        let d = week_start + Duration::days(offset);
+        let found = day_rows.iter().find(|r| r.activity_date == d);
+        let xp = found.map(|r| r.xp_earned).unwrap_or(0);
+        let levels = found.map(|r| r.levels_completed).unwrap_or(0);
+        let active = found.is_some();
+        if active {
+            weekly_active_days += 1;
+        }
+        activity_days.push(CopilotActivityDayDto {
+            date: d.format("%Y-%m-%d").to_string(),
+            weekday: d.weekday().to_string(),
+            active,
+            xp_earned: xp,
+            levels_completed: levels,
+        });
+    }
+
+    let (total_levels_completed, avg_acc_opt): (i64, Option<f64>) = sqlx::query_as(
+        r#"
+        SELECT
+            COUNT(*) FILTER (WHERE completed = TRUE),
+            AVG(best_accuracy::float8) FILTER (WHERE completed = TRUE)
+        FROM user_level_progress
+        WHERE user_id = $1
+        "#,
+    )
+    .bind(target_user_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or((0, None));
+
+    #[derive(sqlx::FromRow)]
+    struct TrickyRow {
+        id: Uuid,
+        topic_id: Uuid,
+        topic_title: String,
+        level_id: Uuid,
+        level_title: String,
+        exercise_snapshot: Value,
+        times_missed: i32,
+        times_reviewed: i32,
+        due_now: bool,
+    }
+
+    let tricky_rows: Vec<TrickyRow> = sqlx::query_as(
+        r#"
+        SELECT m.id, m.topic_id, t.title AS topic_title, m.level_id, l.title AS level_title,
+               m.exercise_snapshot, m.times_missed, m.times_reviewed,
+               (m.next_review_at <= NOW()) AS due_now
+        FROM user_mistake_reviews m
+        JOIN topics t ON t.id = m.topic_id
+        JOIN levels l ON l.id = m.level_id
+        WHERE m.user_id = $1 AND m.resolved = FALSE
+        ORDER BY m.times_missed DESC, m.last_missed_at DESC
+        LIMIT 15
+        "#,
+    )
+    .bind(target_user_id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let tricky_concepts: Vec<CopilotTrickyConceptDto> = tricky_rows
+        .into_iter()
+        .map(|r| {
+            let exercise_type = r
+                .exercise_snapshot
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("exercise")
+                .to_string();
+            let prompt = r
+                .exercise_snapshot
+                .get("prompt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Review this concept together")
+                .to_string();
+            let explanation = r
+                .exercise_snapshot
+                .get("explanation")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let misconception_note = r
+                .exercise_snapshot
+                .get("misconception_note")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            CopilotTrickyConceptDto {
+                mistake_id: r.id,
+                topic_id: r.topic_id,
+                topic_title: r.topic_title,
+                level_id: r.level_id,
+                level_title: r.level_title,
+                exercise_type,
+                prompt,
+                explanation,
+                misconception_note,
+                times_missed: r.times_missed,
+                times_reviewed: r.times_reviewed,
+                due_now: r.due_now,
+            }
+        })
+        .collect();
+
+    #[derive(sqlx::FromRow)]
+    struct TopicAggRow {
+        topic_id: Uuid,
+        title: String,
+        icon_emoji: String,
+        age_band: String,
+        levels_completed: i32,
+        total_levels: i64,
+        avg_accuracy: Option<f64>,
+        tricky_count: i64,
+        fog_shield_until: Option<chrono::DateTime<Utc>>,
+    }
+
+    let topic_rows: Vec<TopicAggRow> = sqlx::query_as(
+        r#"
+        SELECT
+            t.id AS topic_id,
+            t.title,
+            t.icon_emoji,
+            t.age_band,
+            e.levels_completed,
+            (SELECT COUNT(*) FROM levels l WHERE l.topic_id = t.id) AS total_levels,
+            (SELECT AVG(p.best_accuracy::float8) FROM user_level_progress p WHERE p.user_id = $1 AND p.topic_id = t.id AND p.completed = TRUE) AS avg_accuracy,
+            (SELECT COUNT(*) FROM user_mistake_reviews m WHERE m.user_id = $1 AND m.topic_id = t.id AND m.resolved = FALSE) AS tricky_count,
+            e.fog_shield_until
+        FROM topic_enrollments e
+        JOIN topics t ON t.id = e.topic_id
+        WHERE e.user_id = $1
+        ORDER BY COALESCE(e.last_played_at, t.created_at) DESC
+        "#,
+    )
+    .bind(target_user_id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    #[derive(sqlx::FromRow)]
+    struct UnitFogRow {
+        topic_id: Uuid,
+        next_review_at: Option<chrono::DateTime<Utc>>,
+        total_levels: i64,
+        completed_levels: i64,
+    }
+
+    let unit_fog_rows: Vec<UnitFogRow> = sqlx::query_as(
+        r#"
+        SELECT
+            u.topic_id,
+            s.next_review_at,
+            (SELECT COUNT(*) FROM levels l WHERE l.unit_id = u.id) AS total_levels,
+            (SELECT COUNT(*) FROM levels l JOIN user_level_progress p ON p.level_id = l.id AND p.user_id = $1 WHERE l.unit_id = u.id AND p.completed = TRUE) AS completed_levels
+        FROM units u
+        JOIN topic_enrollments e ON e.topic_id = u.topic_id AND e.user_id = $1
+        LEFT JOIN user_unit_island_state s ON s.unit_id = u.id AND s.user_id = $1
+        "#,
+    )
+    .bind(target_user_id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let mut active_fog_units = 0usize;
+    let mut topic_breakdown = Vec::with_capacity(topic_rows.len());
+    for tr in topic_rows {
+        let mut foggy_units = 0usize;
+        for u in unit_fog_rows.iter().filter(|u| u.topic_id == tr.topic_id) {
+            let status = if u.total_levels > 0 && u.completed_levels >= u.total_levels {
+                "built"
+            } else {
+                "ready"
+            };
+            if compute_fog(status, u.next_review_at, tr.fog_shield_until, now).is_foggy {
+                foggy_units += 1;
+            }
+        }
+        active_fog_units += foggy_units;
+        topic_breakdown.push(CopilotTopicBreakdownDto {
+            topic_id: tr.topic_id,
+            title: tr.title,
+            icon_emoji: tr.icon_emoji,
+            age_band: tr.age_band,
+            levels_completed: tr.levels_completed,
+            total_levels: tr.total_levels,
+            avg_accuracy: tr.avg_accuracy.unwrap_or(0.0) as f32,
+            tricky_count: tr.tricky_count,
+            foggy_units,
+            fog_shield_until: tr.fog_shield_until,
+        });
+    }
+
+    Ok(Json(CopilotInsightsResponse {
+        learner_id: learner.id,
+        display_name: learner.display_name,
+        username: learner.username,
+        learner_age_band: learner.learner_age_band,
+        practice_mode: learner.practice_mode,
+        current_streak: learner.current_streak,
+        weekly_active_days,
+        weekly_streak_goal: learner.weekly_streak_goal,
+        streak_freezes_remaining: learner.streak_freezes_remaining,
+        total_xp: learner.total_xp,
+        total_levels_completed,
+        average_accuracy: avg_acc_opt.unwrap_or(0.0) as f32,
+        active_fog_units,
+        activity_days,
+        tricky_concepts,
+        topic_breakdown,
+    }))
 }

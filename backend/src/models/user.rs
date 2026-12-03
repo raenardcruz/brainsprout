@@ -24,6 +24,10 @@ pub struct UserRow {
     pub bgm_enabled: bool,
     pub bgm_volume: f32,
     pub preferred_game_mode: String,
+    pub learner_age_band: String,
+    pub practice_mode: String,
+    pub weekly_streak_goal: i32,
+    pub streak_freezes_remaining: i32,
     pub created_at: DateTime<Utc>,
 }
 
@@ -47,6 +51,11 @@ pub struct UserProfile {
     pub bgm_enabled: bool,
     pub bgm_volume: f32,
     pub preferred_game_mode: String,
+    pub learner_age_band: String,
+    pub practice_mode: String,
+    pub weekly_streak_goal: i32,
+    pub weekly_active_days: i32,
+    pub streak_freezes_remaining: i32,
     pub created_at: DateTime<Utc>,
 }
 
@@ -71,6 +80,11 @@ impl From<UserRow> for UserProfile {
             bgm_enabled: row.bgm_enabled,
             bgm_volume: row.bgm_volume,
             preferred_game_mode: row.preferred_game_mode,
+            learner_age_band: row.learner_age_band,
+            practice_mode: row.practice_mode,
+            weekly_streak_goal: row.weekly_streak_goal,
+            weekly_active_days: 0,
+            streak_freezes_remaining: row.streak_freezes_remaining,
             created_at: row.created_at,
         }
     }
@@ -117,4 +131,7 @@ pub struct UpdatePreferencesRequest {
     pub bgm_enabled: Option<bool>,
     pub bgm_volume: Option<f32>,
     pub preferred_game_mode: Option<String>,
+    pub learner_age_band: Option<String>,
+    pub practice_mode: Option<String>,
+    pub weekly_streak_goal: Option<i32>,
 }

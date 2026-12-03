@@ -29,8 +29,8 @@ use crate::{
             normalize_biome, pick_biome_for_topic_seed,
         },
         prompts::{
-            normalize_activity_mode, pedagogical_system_prompt_for, stage1_user_prompt,
-            stage2_unit_prompt, Stage1PromptParams, Stage2PromptParams,
+            normalize_activity_mode, normalize_age_band, pedagogical_system_prompt_for,
+            stage1_user_prompt, stage2_unit_prompt, Stage1PromptParams, Stage2PromptParams,
         },
         storage::save_level_image,
     },
@@ -181,6 +181,18 @@ pub async fn create_topic_with_progress(
         .unwrap_or_else(|| "Practical mastery and long-term recall".to_string());
     let units_count = req.units_count.unwrap_or(3).clamp(2, 5);
     let activity_mode = normalize_activity_mode(req.activity_mode.as_deref());
+    let age_band: &'static str = match req.age_band.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => normalize_age_band(Some(raw)),
+        _ => {
+            let user_band: Option<(String,)> =
+                sqlx::query_as("SELECT learner_age_band FROM users WHERE id = $1")
+                    .bind(user_id)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .unwrap_or(None);
+            normalize_age_band(user_band.as_ref().map(|(b,)| b.as_str()))
+        }
+    };
 
     let ai = match resolve_runtime_ai_config(state).await {
         Ok(cfg) => cfg,
@@ -241,11 +253,13 @@ pub async fn create_topic_with_progress(
     }
 
     // Step 2: LEARN
-    let sys_prompt = pedagogical_system_prompt_for(!prepared_docs.is_empty(), activity_mode);
+    let sys_prompt =
+        pedagogical_system_prompt_for(!prepared_docs.is_empty(), activity_mode, age_band);
 
     let stage1_prompt = stage1_user_prompt(Stage1PromptParams {
         topic_prompt: &prompt_clean,
         difficulty: &difficulty,
+        age_band,
         learning_goal: &learning_goal,
         units_count,
         max_images_per_unit: ai.max_images_per_unit,
@@ -461,11 +475,11 @@ pub async fn create_topic_with_progress(
         r#"
         INSERT INTO topics (
             id, creator_id, title, prompt, description, difficulty,
-            icon_emoji, accent_color, learning_goal, activity_mode, biome, source_type, generation_status,
+            icon_emoji, accent_color, learning_goal, activity_mode, biome, age_band, source_type, generation_status,
             quality_score, quality_report,
             share_code, share_link_enabled, is_public, published_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'ai', $12, $13, $14, $15, FALSE, $16, CASE WHEN $16 THEN NOW() ELSE NULL END)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'ai', $13, $14, $15, $16, FALSE, $17, CASE WHEN $17 THEN NOW() ELSE NULL END)
         RETURNING *
         "#,
     )
@@ -480,6 +494,7 @@ pub async fn create_topic_with_progress(
     .bind(&learning_goal)
     .bind(activity_mode)
     .bind(&biome)
+    .bind(age_band)
     .bind(initial_topic_status)
     .bind(unit1_report.overall_score)
     .bind(&unit1_report_json)
@@ -875,12 +890,14 @@ async fn generate_single_unit(
             .await?;
     let doc_parts = stored_docs_to_gemini_parts(&docs);
     let doc_names: Vec<String> = docs.iter().map(|d| d.filename.clone()).collect();
-    let sys_prompt = pedagogical_system_prompt_for(!docs.is_empty(), &topic.activity_mode);
+    let sys_prompt =
+        pedagogical_system_prompt_for(!docs.is_empty(), &topic.activity_mode, &topic.age_band);
 
     let prompt = stage2_unit_prompt(Stage2PromptParams {
         topic_title: &topic.title,
         topic_prompt: &topic.prompt,
         difficulty: &topic.difficulty,
+        age_band: &topic.age_band,
         unit_order: unit.order_index,
         unit_title: &unit.title,
         unit_description: &unit.description,

@@ -328,6 +328,10 @@ async fn main() {
             "/api/me/refill-hearts",
             post(routes::gameplay::refill_hearts),
         )
+        .route(
+            "/api/insights/copilot",
+            get(routes::gameplay::get_copilot_insights),
+        )
         // Sharing
         .route(
             "/api/topics/{id}/shares",

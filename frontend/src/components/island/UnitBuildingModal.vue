@@ -178,7 +178,7 @@ function rewardBadge(type: string, amount: number): string {
               Fog of Forgetting Active
             </div>
             <div class="text-xs font-semibold text-purple-700 mt-0.5">
-              {{ Math.round(unit.overdue_hours) }}h overdue · Clear it with a review quiz or spend 1 Shield.
+              {{ Math.round(unit.overdue_hours) }}h overdue · Clear it with a quick recall quiz, or use 1 Shield to pause Fog for 48h.
             </div>
           </div>
           <div class="flex flex-wrap gap-2 shrink-0">
@@ -186,9 +186,10 @@ function rewardBadge(type: string, amount: number): string {
               v-if="island.island_shields > 0"
               @click="emit('clear-fog-shield', unit)"
               class="btn-3d btn-green px-3 py-2 text-xs"
+              title="Pause Fog across this island for 48 hours without skipping your recall quiz"
             >
               <Shield class="w-3.5 h-3.5" />
-              Use Shield ({{ island.island_shields }})
+              Pause Fog 48h ({{ island.island_shields }})
             </button>
             <button @click="emit('open-review', unit)" class="btn-3d btn-purple px-3 py-2 text-xs">
               Clear via Quiz

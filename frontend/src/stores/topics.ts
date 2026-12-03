@@ -4,6 +4,7 @@ import { apiRequest } from '../api/client';
 import type {
   ActivityMode,
   GenerationJobSnapshot,
+  LearnerAgeBand,
   MistakeReviewItem,
   PendingShareInvite,
   PublicLibraryResponse,
@@ -44,6 +45,7 @@ export const useTopicsStore = defineStore('topics', () => {
     learning_goal: string;
     units_count: number;
     activity_mode?: ActivityMode;
+    age_band?: LearnerAgeBand;
     tags?: string[];
     is_public?: boolean;
     documents?: TopicDocumentUploadInput[];
@@ -62,6 +64,7 @@ export const useTopicsStore = defineStore('topics', () => {
     learning_goal: string;
     units_count: number;
     activity_mode?: ActivityMode;
+    age_band?: LearnerAgeBand;
     tags?: string[];
     is_public?: boolean;
     documents?: TopicDocumentUploadInput[];
