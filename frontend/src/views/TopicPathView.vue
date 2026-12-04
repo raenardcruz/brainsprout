@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem, FileText, Globe, Hash, Plus, X, Sparkles } from 'lucide-vue-next';
+import { ArrowLeft, Share2, Code2, RotateCcw, Trophy, Gem, FileText, Globe, Hash, Plus, X, Sparkles, Mountain, Pencil, ChevronDown, ShieldCheck } from 'lucide-vue-next';
+import { apiRequest } from '../api/client';
 import WindingPath from '../components/WindingPath.vue';
 import ShareTopicModal from '../components/ShareTopicModal.vue';
 import JsonInspectorModal from '../components/JsonInspectorModal.vue';
@@ -12,7 +13,7 @@ import TopicAnimatedBackground from '../components/TopicAnimatedBackground.vue';
 import { useTopicsStore } from '../stores/topics';
 import { useAudioStore } from '../stores/audio';
 import { useAuthStore } from '../stores/auth';
-import type { LevelDto } from '../types';
+import type { LevelDto, PortableTopicJson } from '../types';
 
 const route = useRoute();
 const router = useRouter();
@@ -29,6 +30,7 @@ const editingTags = ref(false);
 const newTagInput = ref('');
 const savingTags = ref(false);
 const publishing = ref(false);
+const mobileActionsOpen = ref(false);
 let pollTimer: number | null = null;
 
 const hasPendingGeneration = computed(() => {
@@ -130,6 +132,22 @@ async function removeTopicTag(tag: string) {
     savingTags.value = false;
   }
 }
+
+const portableJsonData = ref<PortableTopicJson | null>(null);
+const loadingJson = ref(false);
+
+async function openCourseJson() {
+  audio.sfx.playClick();
+  loadingJson.value = true;
+  try {
+    portableJsonData.value = await apiRequest<PortableTopicJson>(`/topics/${topicId.value}/json`);
+  } catch {
+    portableJsonData.value = null;
+  } finally {
+    loadingJson.value = false;
+    jsonOpen.value = true;
+  }
+}
 </script>
 
 <template>
@@ -148,39 +166,83 @@ async function removeTopicTag(tag: string) {
       </div>
 
       <div v-else class="space-y-5 sm:space-y-6">
-        <div class="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div class="flex items-center justify-between gap-2 sm:gap-3">
           <RouterLink
             to="/"
             @click="audio.sfx.playClick()"
-            class="inline-flex items-center gap-2 text-sm font-extrabold text-gray-500 hover:text-[#1E293B]"
+            class="inline-flex items-center gap-2 text-sm font-extrabold text-gray-500 hover:text-[#1E293B] shrink-0"
           >
             <ArrowLeft class="w-4 h-4" />
             All Topics
           </RouterLink>
 
-          <div class="flex flex-wrap items-center gap-2">
+          <!-- Mobile compact actions: primary 3D Island + expandable More toggle -->
+          <div class="flex sm:hidden items-center gap-2">
+            <RouterLink
+              :to="`/topics/${topicId}/island`"
+              @click="audio.sfx.playSail()"
+              class="btn-3d btn-blue px-3 py-2 text-xs"
+            >
+              <Mountain class="w-4 h-4" />
+              3D Island
+            </RouterLink>
+            <button
+              type="button"
+              @click="mobileActionsOpen = !mobileActionsOpen; audio.sfx.playClick()"
+              :aria-expanded="mobileActionsOpen"
+              aria-label="Toggle more topic actions"
+              class="btn-3d btn-white px-3 py-2 text-xs"
+            >
+              More
+              <ChevronDown
+                class="w-3.5 h-3.5 transition-transform duration-200"
+                :class="{ 'rotate-180': mobileActionsOpen }"
+              />
+            </button>
+          </div>
+
+          <!-- Desktop inline actions -->
+          <div class="hidden sm:flex flex-wrap items-center justify-end gap-2">
+            <RouterLink
+              :to="`/topics/${topicId}/island`"
+              @click="audio.sfx.playSail()"
+              class="btn-3d btn-blue px-3.5 py-2 text-xs"
+            >
+              <Mountain class="w-4 h-4" />
+              3D Island
+            </RouterLink>
+            <RouterLink
+              v-if="topicsStore.currentTopic.role === 'owner' || auth.user?.is_admin"
+              :to="`/topics/${topicId}/edit`"
+              @click="audio.sfx.playClick()"
+              class="btn-3d btn-white px-3.5 py-2 text-xs"
+            >
+              <Pencil class="w-4 h-4 text-[#10B981]" />
+              Edit in Studio
+            </RouterLink>
             <button
               v-if="topicsStore.currentTopic.role === 'owner' && auth.canUseAi"
               :disabled="topicsStore.currentTopic.generation_status === 'generating'"
               @click="improveOpen = true; audio.sfx.playClick()"
-              class="btn-3d btn-white px-3 sm:px-3.5 py-2 text-xs text-violet-700"
+              class="btn-3d btn-white px-3.5 py-2 text-xs text-violet-700"
               :title="topicsStore.currentTopic.generation_status === 'generating' ? 'Wait for topic generation to finish' : 'Prompt AI to suggest improvements'"
             >
               <Sparkles class="w-4 h-4 text-violet-600" />
               Improve with AI
             </button>
             <button
-              @click="jsonOpen = true; audio.sfx.playClick()"
-              class="btn-3d btn-white px-3 sm:px-3.5 py-2 text-xs"
+              @click="openCourseJson"
+              :disabled="loadingJson"
+              class="btn-3d btn-white px-3.5 py-2 text-xs"
             >
               <Code2 class="w-4 h-4" />
-              Course JSON
+              {{ loadingJson ? 'Loading...' : 'Unified JSON' }}
             </button>
             <button
               v-if="topicsStore.currentTopic.role === 'owner'"
               :disabled="publishing"
               @click="togglePublish"
-              class="btn-3d px-3 sm:px-3.5 py-2 text-xs"
+              class="btn-3d px-3.5 py-2 text-xs"
               :class="topicsStore.currentTopic.is_public ? 'btn-green' : 'btn-white'"
               :title="topicsStore.currentTopic.is_public ? 'Published in Public Library (click to unpublish)' : 'Publish to Public Library'"
             >
@@ -190,12 +252,65 @@ async function removeTopicTag(tag: string) {
             <button
               v-if="topicsStore.currentTopic.role === 'owner'"
               @click="shareOpen = true; audio.sfx.playClick()"
-              class="btn-3d btn-blue px-3 sm:px-3.5 py-2 text-xs"
+              class="btn-3d btn-blue px-3.5 py-2 text-xs"
             >
               <Share2 class="w-4 h-4" />
               Share
             </button>
           </div>
+        </div>
+
+        <!-- Mobile expandable actions tray -->
+        <div
+          v-if="mobileActionsOpen"
+          class="sm:hidden grid grid-cols-2 gap-2 p-2.5 rounded-2xl bg-white/95 backdrop-blur border-2 border-[#E2E8F0] shadow-sm"
+        >
+          <RouterLink
+            v-if="topicsStore.currentTopic.role === 'owner' || auth.user?.is_admin"
+            :to="`/topics/${topicId}/edit`"
+            @click="mobileActionsOpen = false; audio.sfx.playClick()"
+            class="btn-3d btn-white px-3 py-2 text-xs justify-center"
+          >
+            <Pencil class="w-4 h-4 text-[#10B981]" />
+            Edit in Studio
+          </RouterLink>
+          <button
+            v-if="topicsStore.currentTopic.role === 'owner' && auth.canUseAi"
+            :disabled="topicsStore.currentTopic.generation_status === 'generating'"
+            @click="mobileActionsOpen = false; improveOpen = true; audio.sfx.playClick()"
+            class="btn-3d btn-white px-3 py-2 text-xs text-violet-700 justify-center"
+            :title="topicsStore.currentTopic.generation_status === 'generating' ? 'Wait for topic generation to finish' : 'Prompt AI to suggest improvements'"
+          >
+            <Sparkles class="w-4 h-4 text-violet-600" />
+            Improve with AI
+          </button>
+          <button
+            @click="mobileActionsOpen = false; openCourseJson()"
+            :disabled="loadingJson"
+            class="btn-3d btn-white px-3 py-2 text-xs justify-center"
+          >
+            <Code2 class="w-4 h-4" />
+            {{ loadingJson ? 'Loading...' : 'Unified JSON' }}
+          </button>
+          <button
+            v-if="topicsStore.currentTopic.role === 'owner'"
+            :disabled="publishing"
+            @click="togglePublish"
+            class="btn-3d px-3 py-2 text-xs justify-center"
+            :class="topicsStore.currentTopic.is_public ? 'btn-green' : 'btn-white'"
+            :title="topicsStore.currentTopic.is_public ? 'Published in Public Library (click to unpublish)' : 'Publish to Public Library'"
+          >
+            <Globe class="w-4 h-4" />
+            {{ topicsStore.currentTopic.is_public ? 'Published' : 'Publish' }}
+          </button>
+          <button
+            v-if="topicsStore.currentTopic.role === 'owner'"
+            @click="mobileActionsOpen = false; shareOpen = true; audio.sfx.playClick()"
+            class="btn-3d btn-blue px-3 py-2 text-xs justify-center"
+          >
+            <Share2 class="w-4 h-4" />
+            Share
+          </button>
         </div>
 
         <div
@@ -248,6 +363,39 @@ async function removeTopicTag(tag: string) {
             <p class="text-sm font-semibold text-gray-600">
               {{ topicsStore.currentTopic.description }}
             </p>
+
+            <!-- Verified AI Quality Pill -->
+            <div
+              v-if="topicsStore.currentTopic.quality_score != null"
+              class="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-1.5"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#065F46]">
+                  <ShieldCheck class="w-4 h-4 text-[#10B981]" />
+                  Verified Quality
+                </span>
+                <span class="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-xs font-extrabold text-[#059669]">
+                  {{ topicsStore.currentTopic.quality_score }}/100
+                </span>
+              </div>
+              <div
+                v-if="topicsStore.currentTopic.quality_report"
+                class="flex flex-wrap gap-1.5 text-[11px] font-bold text-[#065F46]"
+              >
+                <span class="px-2 py-0.5 rounded-lg bg-white/80 border border-emerald-100">
+                  Rel {{ topicsStore.currentTopic.quality_report.relevance_score }}%
+                </span>
+                <span class="px-2 py-0.5 rounded-lg bg-white/80 border border-emerald-100">
+                  Ground {{ topicsStore.currentTopic.quality_report.grounding_score }}%
+                </span>
+                <span class="px-2 py-0.5 rounded-lg bg-white/80 border border-emerald-100">
+                  Pedagogy {{ topicsStore.currentTopic.quality_report.pedagogy_score }}%
+                </span>
+                <span class="px-2 py-0.5 rounded-lg bg-white/80 border border-emerald-100">
+                  Safety {{ topicsStore.currentTopic.quality_report.safety_score }}%
+                </span>
+              </div>
+            </div>
 
             <!-- Tags -->
             <div class="space-y-2">
@@ -331,6 +479,33 @@ async function removeTopicTag(tag: string) {
               </div>
             </div>
 
+            <!-- Island Resources & Quick 3D Link -->
+            <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold uppercase tracking-wide text-gray-500">
+                  🏝️ Island Resources
+                </span>
+                <RouterLink
+                  :to="`/topics/${topicId}/island`"
+                  @click="audio.sfx.playSail()"
+                  class="text-xs font-extrabold text-[#0284C7] hover:underline"
+                >
+                  Open Island →
+                </RouterLink>
+              </div>
+              <div class="flex flex-wrap gap-2 text-xs font-extrabold">
+                <span class="px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
+                  🪵 {{ topicsStore.currentTopic.island_wood }} Wood
+                </span>
+                <span class="px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-slate-700">
+                  🪨 {{ topicsStore.currentTopic.island_stone }} Stone
+                </span>
+                <span class="px-2.5 py-1 rounded-xl bg-sky-50 border border-sky-200 text-sky-700">
+                  🛡️ {{ topicsStore.currentTopic.island_shields }} Shields
+                </span>
+              </div>
+            </div>
+
             <div
               v-if="topicsStore.currentTopic.documents?.length"
               class="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-2"
@@ -383,8 +558,8 @@ async function removeTopicTag(tag: string) {
 
     <JsonInspectorModal
       :open="jsonOpen"
-      :title="topicsStore.currentTopic?.title || 'course'"
-      :data="topicsStore.currentTopic"
+      :title="`${topicsStore.currentTopic?.title || 'course'} (Unified v2 JSON)`"
+      :data="portableJsonData ?? topicsStore.currentTopic"
       @close="jsonOpen = false"
     />
 

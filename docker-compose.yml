@@ -12,6 +12,7 @@ services:
       PORT: 8080
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
       IMAGES_DIR: /app/storage/images
+      STORAGE_DIR: /app/storage
       JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-jwt-secret-key}
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-change-me-to-a-long-random-aes-encryption-key}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
@@ -21,7 +22,7 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       RUST_LOG: ${RUST_LOG:-brainsprout_backend=info,tower_http=info}
     volumes:
-      - ./storage/images:/app/storage/images
+      - ./storage:/app/storage
     # Allows reaching Postgres running on your host or exposed on a host port via host.docker.internal
     extra_hosts:
       - "host.docker.internal:host-gateway"

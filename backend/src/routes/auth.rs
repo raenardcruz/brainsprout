@@ -3,7 +3,9 @@ use axum_extra::extract::{
     cookie::{Cookie, SameSite},
     CookieJar,
 };
+use chrono::{Duration, Utc};
 use serde_json::{json, Value};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
@@ -11,8 +13,25 @@ use crate::{
     error::AppError,
     middleware::auth::{AuthUser, AUTH_COOKIE_NAME},
     models::user::{LoginRequest, RegisterRequest, UpdatePreferencesRequest, UserProfile, UserRow},
+    services::prompts::normalize_age_band,
     state::AppState,
 };
+
+async fn build_user_profile(pool: &PgPool, user: UserRow) -> Result<UserProfile, AppError> {
+    let cutoff = Utc::now().date_naive() - Duration::days(6);
+    let (weekly_active_days,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM user_activity_days WHERE user_id = $1 AND activity_date >= $2",
+    )
+    .bind(user.id)
+    .bind(cutoff)
+    .fetch_one(pool)
+    .await
+    .unwrap_or((0,));
+
+    let mut profile = UserProfile::from(user);
+    profile.weekly_active_days = weekly_active_days as i32;
+    Ok(profile)
+}
 
 fn build_auth_cookie(token: String) -> Cookie<'static> {
     Cookie::build((AUTH_COOKIE_NAME, token))
@@ -96,7 +115,7 @@ pub async fn register(
 
     let token = create_jwt(user.id, user.is_admin, &state.config.jwt_secret)?;
     let jar = jar.add(build_auth_cookie(token));
-    Ok((jar, Json(UserProfile::from(user))))
+    Ok((jar, Json(build_user_profile(&state.pool, user).await?)))
 }
 
 pub async fn login(
@@ -124,7 +143,7 @@ pub async fn login(
 
     let token = create_jwt(user.id, user.is_admin, &state.config.jwt_secret)?;
     let jar = jar.add(build_auth_cookie(token));
-    Ok((jar, Json(UserProfile::from(user))))
+    Ok((jar, Json(build_user_profile(&state.pool, user).await?)))
 }
 
 pub async fn logout(jar: CookieJar) -> (CookieJar, Json<Value>) {
@@ -144,7 +163,7 @@ pub async fn me(
         .await?
         .ok_or_else(|| AppError::Unauthorized("User not found".to_string()))?;
 
-    Ok(Json(UserProfile::from(user)))
+    Ok(Json(build_user_profile(&state.pool, user).await?))
 }
 
 pub async fn update_preferences(
@@ -167,11 +186,40 @@ pub async fn update_preferences(
     let daily_xp_goal = req.daily_xp_goal.unwrap_or(current.daily_xp_goal).clamp(10, 500);
     let sound_enabled = req.sound_enabled.unwrap_or(current.sound_enabled);
     let sound_volume = req.sound_volume.unwrap_or(current.sound_volume).clamp(0.0, 1.0);
+    let bgm_enabled = req.bgm_enabled.unwrap_or(current.bgm_enabled);
+    let bgm_volume = req.bgm_volume.unwrap_or(current.bgm_volume).clamp(0.0, 1.0);
+    let preferred_game_mode = match req.preferred_game_mode.as_deref() {
+        Some("island") => "island".to_string(),
+        Some("quest") => "quest".to_string(),
+        _ => current.preferred_game_mode,
+    };
+    let learner_age_band = match req.learner_age_band.as_deref() {
+        Some(raw) => normalize_age_band(Some(raw)).to_string(),
+        None => current.learner_age_band,
+    };
+    let practice_mode = match req.practice_mode.as_deref() {
+        Some("challenge") => "challenge".to_string(),
+        Some("cozy") => "cozy".to_string(),
+        _ => current.practice_mode,
+    };
+    let weekly_streak_goal = req
+        .weekly_streak_goal
+        .unwrap_or(current.weekly_streak_goal)
+        .clamp(1, 7);
 
     let updated: UserRow = sqlx::query_as(
         r#"
         UPDATE users
-        SET display_name = $2, daily_xp_goal = $3, sound_enabled = $4, sound_volume = $5
+        SET display_name = $2,
+            daily_xp_goal = $3,
+            sound_enabled = $4,
+            sound_volume = $5,
+            bgm_enabled = $6,
+            bgm_volume = $7,
+            preferred_game_mode = $8,
+            learner_age_band = $9,
+            practice_mode = $10,
+            weekly_streak_goal = $11
         WHERE id = $1
         RETURNING *
         "#,
@@ -181,8 +229,14 @@ pub async fn update_preferences(
     .bind(daily_xp_goal)
     .bind(sound_enabled)
     .bind(sound_volume)
+    .bind(bgm_enabled)
+    .bind(bgm_volume)
+    .bind(&preferred_game_mode)
+    .bind(&learner_age_band)
+    .bind(&practice_mode)
+    .bind(weekly_streak_goal)
     .fetch_one(&state.pool)
     .await?;
 
-    Ok(Json(UserProfile::from(updated)))
+    Ok(Json(build_user_profile(&state.pool, updated).await?))
 }

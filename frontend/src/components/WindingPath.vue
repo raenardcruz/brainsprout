@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Star, Lock, Check, Crown, Dumbbell, BookOpen, RefreshCw, Loader2, ImageIcon } from 'lucide-vue-next';
+import { Star, Lock, Check, Crown, Dumbbell, BookOpen, RefreshCw, Loader2, ImageIcon, ShieldCheck } from 'lucide-vue-next';
 import type { LevelDto, UnitDto } from '../types';
 
 withDefaults(
@@ -46,6 +46,34 @@ function isNextActive(units: UnitDto[], level: LevelDto): boolean {
   }
   return false;
 }
+
+function unitStageLabel(unit: UnitDto): string {
+  switch (unit.generation_stage) {
+    case 'queued':
+    case 'pending':
+      return 'Queued...';
+    case 'learn':
+      return 'Learn: Drafting lessons...';
+    case 'review':
+      return 'Review: Auditing accuracy...';
+    case 'score':
+      return 'Score: Checking quality...';
+    case 'images':
+      return 'Generating diagrams...';
+    default:
+      return unit.generation_status === 'pending'
+        ? 'Queued...'
+        : 'Generating in background...';
+  }
+}
+
+function qualityTooltip(unit: UnitDto): string {
+  const qr = unit.quality_report;
+  if (!qr) {
+    return unit.quality_score != null ? `AI Quality Score: ${unit.quality_score}/100` : 'Ready';
+  }
+  return `Score ${qr.overall_score}/100 · Relevance ${qr.relevance_score}% · Grounding ${qr.grounding_score}% · Pedagogy ${qr.pedagogy_score}% · Safety ${qr.safety_score}%`;
+}
 </script>
 
 <template>
@@ -70,7 +98,7 @@ function isNextActive(units: UnitDto[], level: LevelDto): boolean {
             class="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-black/20 text-xs font-extrabold"
           >
             <Loader2 class="w-4 h-4 animate-spin" />
-            Generating in background...
+            {{ unitStageLabel(unit) }}
           </span>
           <button
             v-else-if="unit.generation_status === 'failed' && canRetry"
@@ -88,10 +116,12 @@ function isNextActive(units: UnitDto[], level: LevelDto): boolean {
           </span>
           <span
             v-else
+            :title="qualityTooltip(unit)"
             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-white/20 text-xs font-extrabold"
           >
-            <Check class="w-4 h-4" />
-            Ready
+            <ShieldCheck v-if="unit.quality_score != null" class="w-4 h-4" />
+            <Check v-else class="w-4 h-4" />
+            {{ unit.quality_score != null ? `Ready · ${unit.quality_score}%` : 'Ready' }}
           </span>
         </div>
       </div>

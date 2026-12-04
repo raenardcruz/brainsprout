@@ -1,3 +1,6 @@
+export type LearnerAgeBand = 'ages_6_8' | 'ages_9_11' | 'ages_12_14' | 'general';
+export type PracticeMode = 'cozy' | 'challenge';
+
 export interface UserProfile {
   id: string;
   username: string;
@@ -13,6 +16,15 @@ export interface UserProfile {
   daily_xp_goal: number;
   sound_enabled: boolean;
   sound_volume: number;
+  review_streak: number;
+  bgm_enabled: boolean;
+  bgm_volume: number;
+  preferred_game_mode: 'quest' | 'island';
+  learner_age_band: LearnerAgeBand;
+  practice_mode: PracticeMode;
+  weekly_streak_goal: number;
+  weekly_active_days: number;
+  streak_freezes_remaining: number;
   created_at: string;
 }
 
@@ -64,6 +76,25 @@ export interface AppSettings {
   updated_at: string;
 }
 
+export interface MediaAttachment {
+  kind: 'image' | 'audio' | 'video' | 'code';
+  url?: string | null;
+  caption?: string | null;
+  alt?: string | null;
+  code?: string | null;
+  language?: string | null;
+}
+
+export type ContentBlock =
+  | { type: 'heading'; id: string; text: string; level: number }
+  | { type: 'text'; id: string; content: string }
+  | { type: 'code'; id: string; code: string; language: string; filename?: string | null; caption?: string | null }
+  | { type: 'image'; id: string; url: string; alt?: string | null; caption?: string | null }
+  | { type: 'audio'; id: string; url: string; title?: string | null; caption?: string | null }
+  | { type: 'video'; id: string; url: string; title?: string | null; caption?: string | null; provider?: string | null }
+  | { type: 'callout'; id: string; variant: 'takeaway' | 'mnemonic' | 'tip' | 'warning' | 'example' | string; title?: string | null; content: string }
+  | { type: 'divider'; id: string };
+
 export interface ConceptCard {
   id: string;
   title: string;
@@ -71,6 +102,7 @@ export interface ConceptCard {
   key_takeaway: string;
   mnemonic?: string | null;
   example?: string | null;
+  blocks?: ContentBlock[];
 }
 
 export interface MatchPair {
@@ -87,6 +119,7 @@ export interface MultipleChoiceExercise {
   explanation: string;
   misconception_note: string;
   hint?: string | null;
+  media?: MediaAttachment | null;
 }
 
 export interface FillBlankExercise {
@@ -99,6 +132,7 @@ export interface FillBlankExercise {
   explanation: string;
   misconception_note: string;
   hint?: string | null;
+  media?: MediaAttachment | null;
 }
 
 export interface MatchPairsExercise {
@@ -109,6 +143,7 @@ export interface MatchPairsExercise {
   explanation: string;
   misconception_note: string;
   hint?: string | null;
+  media?: MediaAttachment | null;
 }
 
 export interface OrderSequenceExercise {
@@ -119,6 +154,7 @@ export interface OrderSequenceExercise {
   explanation: string;
   misconception_note: string;
   hint?: string | null;
+  media?: MediaAttachment | null;
 }
 
 export type ActivityMode = 'auto' | 'hands_on' | 'quiz_only';
@@ -147,6 +183,7 @@ export interface TrueFalseSpotExercise {
   explanation: string;
   misconception_note: string;
   hint?: string | null;
+  media?: MediaAttachment | null;
 }
 
 export interface GuidedActivityExercise {
@@ -163,6 +200,7 @@ export interface GuidedActivityExercise {
   explanation: string;
   misconception_note: string;
   hint?: string | null;
+  media?: MediaAttachment | null;
 }
 
 export type Exercise =
@@ -178,6 +216,8 @@ export interface LevelContentJson {
   exercises: Exercise[];
 }
 
+export type BiomeType = 'meadow' | 'autumn' | 'tropical' | 'alpine';
+
 export interface LevelDto {
   id: string;
   unit_id: string;
@@ -185,6 +225,7 @@ export interface LevelDto {
   title: string;
   subtitle: string;
   level_type: 'lesson' | 'practice' | 'boss_review';
+  difficulty: 'easy' | 'medium' | 'hard';
   xp_reward: number;
   needs_image: boolean;
   image_prompt: string | null;
@@ -198,6 +239,39 @@ export interface LevelDto {
   stars: number;
   xp_earned: number;
   attempts: number;
+  island_reward_claimed: boolean;
+}
+
+export interface QualityReport {
+  overall_score: number;
+  relevance_score: number;
+  grounding_score: number;
+  pedagogy_score: number;
+  safety_score: number;
+  structural_score: number;
+  passed: boolean;
+  issues: string[];
+  summary: string;
+  retried: boolean;
+}
+
+export interface GenerationStepState {
+  key: string;
+  label: string;
+  status: 'pending' | 'in_progress' | 'done' | 'warning' | 'failed';
+  detail: string;
+  elapsed_ms: number | null;
+}
+
+export interface GenerationJobSnapshot {
+  job_id: string;
+  status: 'running' | 'completed' | 'failed';
+  progress_percent: number;
+  current_step: string;
+  steps: GenerationStepState[];
+  quality_report: QualityReport | null;
+  topic_id: string | null;
+  error: string | null;
 }
 
 export interface UnitDto {
@@ -206,9 +280,13 @@ export interface UnitDto {
   title: string;
   description: string;
   color_theme: string;
+  building_type: string;
   learning_objectives: string[];
   generation_status: 'pending' | 'generating' | 'ready' | 'failed';
+  generation_stage?: string;
   generation_error: string | null;
+  quality_score?: number | null;
+  quality_report?: QualityReport | null;
   levels: LevelDto[];
 }
 
@@ -225,8 +303,13 @@ export interface TopicSummary {
   accent_color: string;
   learning_goal: string;
   activity_mode: ActivityMode;
+  biome: BiomeType;
+  age_band?: LearnerAgeBand;
+  source_type: 'ai' | 'manual' | 'imported';
   document_count: number;
   generation_status: 'generating' | 'ready' | 'partial_failed';
+  quality_score?: number | null;
+  quality_report?: QualityReport | null;
   share_code: string;
   share_link_enabled: boolean;
   is_public: boolean;
@@ -238,6 +321,9 @@ export interface TopicSummary {
   levels_completed: number;
   total_xp: number;
   total_score: number;
+  island_wood: number;
+  island_stone: number;
+  island_shields: number;
   due_mistakes_count: number;
   last_played_at: string | null;
   created_at: string;
@@ -256,7 +342,12 @@ export interface TopicDetail {
   accent_color: string;
   learning_goal: string;
   activity_mode: ActivityMode;
+  biome: BiomeType;
+  age_band?: LearnerAgeBand;
+  source_type: 'ai' | 'manual' | 'imported';
   generation_status: 'generating' | 'ready' | 'partial_failed';
+  quality_score?: number | null;
+  quality_report?: QualityReport | null;
   share_code: string;
   share_link_enabled: boolean;
   is_public: boolean;
@@ -265,6 +356,9 @@ export interface TopicDetail {
   enrollment_xp: number;
   enrollment_score: number;
   levels_completed: number;
+  island_wood: number;
+  island_stone: number;
+  island_shields: number;
   due_mistakes_count: number;
   documents: TopicDocumentMeta[];
   units: UnitDto[];
@@ -279,6 +373,73 @@ export interface SubmitLevelResult {
   longest_streak: number;
   hearts: number;
   queued_mistakes: number;
+  wood_reward: number;
+  stone_reward: number;
+  shield_reward: number;
+  reward_newly_claimed: boolean;
+  unit_completed: boolean;
+  island_wood: number;
+  island_stone: number;
+  island_shields: number;
+  weekly_active_days: number;
+  weekly_streak_goal: number;
+  streak_freezes_remaining: number;
+  streak_freeze_used: boolean;
+}
+
+export interface CopilotActivityDay {
+  date: string;
+  weekday: string;
+  active: boolean;
+  xp_earned: number;
+  levels_completed: number;
+}
+
+export interface CopilotTrickyConcept {
+  mistake_id: string;
+  topic_id: string;
+  topic_title: string;
+  level_id: string;
+  level_title: string;
+  exercise_type: string;
+  prompt: string;
+  explanation: string;
+  misconception_note: string;
+  times_missed: number;
+  times_reviewed: number;
+  due_now: boolean;
+}
+
+export interface CopilotTopicBreakdown {
+  topic_id: string;
+  title: string;
+  icon_emoji: string;
+  age_band: LearnerAgeBand;
+  levels_completed: number;
+  total_levels: number;
+  avg_accuracy: number;
+  tricky_count: number;
+  foggy_units: number;
+  fog_shield_until: string | null;
+}
+
+export interface CopilotInsights {
+  learner_id: string;
+  display_name: string;
+  username: string;
+  learner_age_band: LearnerAgeBand;
+  practice_mode: PracticeMode;
+  current_streak: number;
+  weekly_active_days: number;
+  weekly_streak_goal: number;
+  streak_freezes_remaining: number;
+  total_xp: number;
+  total_levels_completed: number;
+  average_accuracy: number;
+  active_fog_units: number;
+  activity_days: CopilotActivityDay[];
+  tricky_concepts: CopilotTrickyConcept[];
+  topic_breakdown: CopilotTopicBreakdown[];
 }
 
 export interface MistakeReviewItem {
@@ -382,6 +543,7 @@ export interface PublicTopic {
   accent_color: string;
   learning_goal: string;
   activity_mode: ActivityMode;
+  biome: BiomeType;
   document_count: number;
   generation_status: 'generating' | 'ready' | 'partial_failed';
   total_units: number;
@@ -430,3 +592,290 @@ export interface ApplyTopicImprovementResponse {
   summary: string;
   applied_changes: ProposedChangePreview[];
 }
+
+export interface MediaAssetDto {
+  id: string;
+  media_type: 'image' | 'audio' | 'video';
+  original_filename: string;
+  mime_type: string;
+  size_bytes: number;
+  url: string;
+  created_at: string;
+}
+
+export interface PortableTopicJson {
+  schema_version: number;
+  title: string;
+  description: string;
+  difficulty: string;
+  icon_emoji: string;
+  accent_color: string;
+  biome: BiomeType;
+  learning_goal: string;
+  activity_mode: ActivityMode;
+  tags: string[];
+  units: {
+    order_index: number;
+    title: string;
+    description: string;
+    color_theme: string;
+    building_type: string;
+    learning_objectives: string[];
+    levels: {
+      order_index: number;
+      title: string;
+      subtitle: string;
+      level_type: 'lesson' | 'practice' | 'boss_review';
+      difficulty: 'easy' | 'medium' | 'hard';
+      xp_reward: number;
+      image_url?: string | null;
+      content_json: LevelContentJson | null;
+    }[];
+  }[];
+}
+
+// --- 3D Archipelago & Island Types ---
+
+export interface IslandLevelSummaryDto {
+  id: string;
+  unit_id: string;
+  order_index: number;
+  title: string;
+  subtitle: string;
+  level_type: 'lesson' | 'practice' | 'boss_review';
+  difficulty: 'easy' | 'medium' | 'hard';
+  xp_reward: number;
+  reward_type: 'wood' | 'stone' | 'shield' | string;
+  reward_amount: number;
+  completed: boolean;
+  best_score: number;
+  best_accuracy: number;
+  stars: number;
+  attempts: number;
+  island_reward_claimed: boolean;
+  unlocked: boolean;
+}
+
+export interface IslandUnitDto {
+  id: string;
+  topic_id: string;
+  order_index: number;
+  title: string;
+  description: string;
+  color_theme: string;
+  building_type: string;
+  status: 'built' | 'ready' | 'locked';
+  generation_status: string;
+  position_x: number;
+  position_y: number;
+  position_z: number;
+  upgrade_level: number;
+  mastery_level: number;
+  last_reviewed_at: string | null;
+  next_review_at: string | null;
+  is_foggy: boolean;
+  fog_intensity: number;
+  overdue_hours: number;
+  due_mistakes_count: number;
+  levels_total: number;
+  levels_completed: number;
+  levels: IslandLevelSummaryDto[];
+}
+
+export interface IslandStructureDto {
+  id: string;
+  topic_id: string;
+  title: string;
+  summary_content: string;
+  building_type: string;
+  custom_model_id: string | null;
+  custom_model_url: string | null;
+  custom_model_scale: number | null;
+  custom_model_y_offset: number | null;
+  position_x: number;
+  position_y: number;
+  position_z: number;
+  wood_cost: number;
+  stone_cost: number;
+}
+
+export interface IslandDecorItem {
+  id: string;
+  topic_id: string;
+  asset_type: string;
+  position_x: number;
+  position_y: number;
+  position_z: number;
+  rotation_y: number;
+  scale: number;
+}
+
+export interface IslandTopicDto {
+  id: string;
+  role: 'owner' | 'shared';
+  title: string;
+  description: string;
+  difficulty: string;
+  icon_emoji: string;
+  accent_color: string;
+  biome: BiomeType;
+  is_public: boolean;
+  tags: string[];
+  island_wood: number;
+  island_stone: number;
+  island_shields: number;
+  fog_shield_until?: string | null;
+  position_x: number;
+  position_z: number;
+  sort_order: number;
+  progress_percent: number;
+  total_units: number;
+  completed_units: number;
+  total_levels: number;
+  completed_levels: number;
+  due_reviews_count: number;
+  due_mistakes_count: number;
+  units: IslandUnitDto[];
+  structures: IslandStructureDto[];
+  decor: IslandDecorItem[];
+}
+
+export interface ArchipelagoUserSummary {
+  id: string;
+  username: string;
+  display_name: string;
+  is_admin: boolean;
+  ai_approved: boolean;
+  total_xp: number;
+  current_streak: number;
+  review_streak: number;
+  hearts: number;
+}
+
+export interface ArchipelagoStateResponse {
+  server_time: string;
+  user: ArchipelagoUserSummary;
+  islands: IslandTopicDto[];
+}
+
+export interface BuiltInBlueprintDto {
+  building_type: string;
+  name: string;
+  description: string;
+  wood_cost: number;
+  stone_cost: number;
+}
+
+export interface Custom3dModelDto {
+  id: string;
+  name: string;
+  description: string;
+  file_name: string;
+  model_url: string;
+  original_file_name: string;
+  mime_type: string;
+  file_size_bytes: number;
+  wood_cost: number;
+  stone_cost: number;
+  scale: number;
+  y_offset: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StructureCatalogResponse {
+  built_in: BuiltInBlueprintDto[];
+  custom_models: Custom3dModelDto[];
+}
+
+export interface UpgradeUnitResponse {
+  unit_id: string;
+  topic_id: string;
+  upgrade_level: number;
+  wood_spent: number;
+  stone_spent: number;
+  island_wood: number;
+  island_stone: number;
+}
+
+export interface PublicReviewQuestionDto {
+  id: string;
+  prompt: string;
+  options: string[];
+  is_ai_generated: boolean;
+}
+
+export interface UnitReviewSetResponse {
+  unit_id: string;
+  topic_id: string;
+  unit_title: string;
+  summary_content: string;
+  mastery_level: number;
+  is_fresh: boolean;
+  ai_provider: string;
+  questions: PublicReviewQuestionDto[];
+}
+
+export interface SubmitUnitReviewResponse {
+  unit_id: string;
+  topic_id: string;
+  passed: boolean;
+  score_percent: number;
+  correct_count: number;
+  total_count: number;
+  mastery_level: number;
+  next_review_at: string | null;
+  next_interval_days: number | null;
+  fog_cleared: boolean;
+  wood_reward: number;
+  stone_reward: number;
+  xp_reward: number;
+  review_streak: number;
+  island_wood: number;
+  island_stone: number;
+  island_shields: number;
+  results: {
+    question_id: string;
+    selected_option: number;
+    is_correct: boolean;
+    explanation: string;
+  }[];
+}
+
+export type PlacementModeDraft =
+  | {
+      mode: 'create-structure';
+      title: string;
+      summary_content: string;
+      building_type: string;
+      custom_model_id: string | null;
+      custom_model_url: string | null;
+      custom_model_scale: number | null;
+      custom_model_y_offset: number | null;
+      wood_cost: number;
+      stone_cost: number;
+    }
+  | {
+      mode: 'move-unit';
+      unit: IslandUnitDto;
+    }
+  | {
+      mode: 'move-structure';
+      structure: IslandStructureDto;
+    }
+  | {
+      mode: 'create-decor';
+      asset_type: string;
+      title: string;
+      scale: number;
+      rotation_y: number;
+      snap_to_grid?: boolean;
+      continuous?: boolean;
+      source_tab?: 'landscape' | 'nature';
+    }
+  | {
+      mode: 'move-decor';
+      decor: IslandDecorItem;
+      title: string;
+      rotation_y: number;
+    };

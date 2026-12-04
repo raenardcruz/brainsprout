@@ -1,4 +1,104 @@
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MediaAttachment {
+    /// "image" | "audio" | "video" | "code"
+    pub kind: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub alt: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentBlock {
+    Heading {
+        #[serde(default)]
+        id: String,
+        text: String,
+        #[serde(default = "default_heading_level")]
+        level: u8,
+    },
+    Text {
+        #[serde(default)]
+        id: String,
+        content: String,
+    },
+    Code {
+        #[serde(default)]
+        id: String,
+        code: String,
+        #[serde(default = "default_code_lang")]
+        language: String,
+        #[serde(default)]
+        filename: Option<String>,
+        #[serde(default)]
+        caption: Option<String>,
+    },
+    Image {
+        #[serde(default)]
+        id: String,
+        url: String,
+        #[serde(default)]
+        alt: Option<String>,
+        #[serde(default)]
+        caption: Option<String>,
+    },
+    Audio {
+        #[serde(default)]
+        id: String,
+        url: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        caption: Option<String>,
+    },
+    Video {
+        #[serde(default)]
+        id: String,
+        url: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        caption: Option<String>,
+        #[serde(default)]
+        provider: Option<String>,
+    },
+    Callout {
+        #[serde(default)]
+        id: String,
+        /// "takeaway" | "mnemonic" | "tip" | "warning" | "example"
+        #[serde(default = "default_callout_variant")]
+        variant: String,
+        #[serde(default)]
+        title: Option<String>,
+        content: String,
+    },
+    Divider {
+        #[serde(default)]
+        id: String,
+    },
+}
+
+fn default_heading_level() -> u8 {
+    2
+}
+
+fn default_code_lang() -> String {
+    "text".to_string()
+}
+
+fn default_callout_variant() -> String {
+    "takeaway".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConceptCard {
@@ -19,6 +119,8 @@ pub struct ConceptCard {
     pub mnemonic: Option<String>,
     #[serde(default)]
     pub example: Option<String>,
+    #[serde(default)]
+    pub blocks: Vec<ContentBlock>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +147,8 @@ pub enum Exercise {
         misconception_note: String,
         #[serde(default)]
         hint: Option<String>,
+        #[serde(default)]
+        media: Option<MediaAttachment>,
     },
     FillBlank {
         #[serde(default)]
@@ -62,6 +166,8 @@ pub enum Exercise {
         misconception_note: String,
         #[serde(default)]
         hint: Option<String>,
+        #[serde(default)]
+        media: Option<MediaAttachment>,
     },
     MatchPairs {
         #[serde(default)]
@@ -75,6 +181,8 @@ pub enum Exercise {
         misconception_note: String,
         #[serde(default)]
         hint: Option<String>,
+        #[serde(default)]
+        media: Option<MediaAttachment>,
     },
     OrderSequence {
         #[serde(default)]
@@ -89,6 +197,8 @@ pub enum Exercise {
         misconception_note: String,
         #[serde(default)]
         hint: Option<String>,
+        #[serde(default)]
+        media: Option<MediaAttachment>,
     },
     TrueFalseSpot {
         #[serde(default)]
@@ -108,6 +218,8 @@ pub enum Exercise {
         misconception_note: String,
         #[serde(default)]
         hint: Option<String>,
+        #[serde(default)]
+        media: Option<MediaAttachment>,
     },
     #[serde(
         alias = "activity",
@@ -145,6 +257,8 @@ pub enum Exercise {
         misconception_note: String,
         #[serde(default)]
         hint: Option<String>,
+        #[serde(default)]
+        media: Option<MediaAttachment>,
     },
 }
 
@@ -475,13 +589,262 @@ pub fn validate_concept_card(card: &ConceptCard) -> Result<(), String> {
     if card.title.trim().is_empty() {
         return Err("Concept card title cannot be empty".to_string());
     }
-    if card.body.trim().is_empty() {
-        return Err("Concept card body cannot be empty".to_string());
+    let has_blocks = card.blocks.iter().any(|b| match b {
+        ContentBlock::Heading { text, .. } => !text.trim().is_empty(),
+        ContentBlock::Text { content, .. } => !content.trim().is_empty(),
+        ContentBlock::Code { code, .. } => !code.trim().is_empty(),
+        ContentBlock::Image { url, .. }
+        | ContentBlock::Audio { url, .. }
+        | ContentBlock::Video { url, .. } => !url.trim().is_empty(),
+        ContentBlock::Callout { content, .. } => !content.trim().is_empty(),
+        ContentBlock::Divider { .. } => false,
+    });
+    if card.body.trim().is_empty() && !has_blocks {
+        return Err("Concept card must have body text or at least one content block".to_string());
     }
-    if card.key_takeaway.trim().is_empty() {
+    if card.key_takeaway.trim().is_empty() && !has_blocks {
         return Err("Concept card key_takeaway cannot be empty".to_string());
     }
     Ok(())
+}
+
+fn next_short_id(prefix: &str) -> String {
+    let raw = Uuid::new_v4().to_string();
+    format!("{prefix}_{}", &raw[..8])
+}
+
+fn block_id_mut(block: &mut ContentBlock) -> &mut String {
+    match block {
+        ContentBlock::Heading { id, .. }
+        | ContentBlock::Text { id, .. }
+        | ContentBlock::Code { id, .. }
+        | ContentBlock::Image { id, .. }
+        | ContentBlock::Audio { id, .. }
+        | ContentBlock::Video { id, .. }
+        | ContentBlock::Callout { id, .. }
+        | ContentBlock::Divider { id } => id,
+    }
+}
+
+pub fn normalize_concept_card(card: &mut ConceptCard) {
+    if card.id.trim().is_empty() {
+        card.id = next_short_id("card");
+    }
+
+    if card.blocks.is_empty() {
+        if !card.body.trim().is_empty() {
+            card.blocks.push(ContentBlock::Text {
+                id: next_short_id("blk"),
+                content: card.body.trim().to_string(),
+            });
+        }
+        if !card.key_takeaway.trim().is_empty() {
+            card.blocks.push(ContentBlock::Callout {
+                id: next_short_id("blk"),
+                variant: "takeaway".to_string(),
+                title: Some("Key Takeaway".to_string()),
+                content: card.key_takeaway.trim().to_string(),
+            });
+        }
+        if let Some(ref m) = card.mnemonic {
+            if !m.trim().is_empty() {
+                card.blocks.push(ContentBlock::Callout {
+                    id: next_short_id("blk"),
+                    variant: "mnemonic".to_string(),
+                    title: Some("Memory Hook".to_string()),
+                    content: m.trim().to_string(),
+                });
+            }
+        }
+        if let Some(ref ex) = card.example {
+            if !ex.trim().is_empty() {
+                card.blocks.push(ContentBlock::Code {
+                    id: next_short_id("blk"),
+                    code: ex.trim().to_string(),
+                    language: "text".to_string(),
+                    filename: None,
+                    caption: Some("Example".to_string()),
+                });
+            }
+        }
+    } else {
+        for blk in &mut card.blocks {
+            let id_slot = block_id_mut(blk);
+            if id_slot.trim().is_empty() {
+                *id_slot = next_short_id("blk");
+            }
+        }
+
+        // Sync legacy summary fields for AI Tutor & backward compatibility
+        if card.body.trim().is_empty() {
+            let text_parts: Vec<String> = card
+                .blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::Heading { text, .. } => Some(text.trim().to_string()),
+                    ContentBlock::Text { content, .. } => Some(content.trim().to_string()),
+                    ContentBlock::Callout { variant, content, .. }
+                        if variant != "takeaway" && variant != "mnemonic" =>
+                    {
+                        Some(content.trim().to_string())
+                    }
+                    _ => None,
+                })
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !text_parts.is_empty() {
+                card.body = text_parts.join("\n\n");
+            } else {
+                card.body = card.title.clone();
+            }
+        }
+
+        if card.key_takeaway.trim().is_empty() {
+            let takeaway = card.blocks.iter().find_map(|b| match b {
+                ContentBlock::Callout {
+                    variant, content, ..
+                } if variant == "takeaway" && !content.trim().is_empty() => {
+                    Some(content.trim().to_string())
+                }
+                _ => None,
+            });
+            card.key_takeaway = takeaway.unwrap_or_else(|| card.title.clone());
+        }
+    }
+}
+
+pub fn normalize_level_content(content: &mut LevelContentJson) {
+    for (idx, card) in content.concept_cards.iter_mut().enumerate() {
+        if card.id.trim().is_empty() {
+            card.id = format!("c{}", idx + 1);
+        }
+        normalize_concept_card(card);
+    }
+
+    for (idx, ex) in content.exercises.iter_mut().enumerate() {
+        if ex.id().trim().is_empty() {
+            set_exercise_id(ex, format!("ex{}", idx + 1));
+        }
+    }
+}
+
+pub fn resolve_content_media_urls(
+    content: &mut LevelContentJson,
+    resolve_fn: &dyn Fn(&str) -> String,
+) {
+    for card in &mut content.concept_cards {
+        for blk in &mut card.blocks {
+            match blk {
+                ContentBlock::Image { url, .. }
+                | ContentBlock::Audio { url, .. }
+                | ContentBlock::Video { url, .. } => {
+                    *url = resolve_fn(url);
+                }
+                _ => {}
+            }
+        }
+    }
+    for ex in &mut content.exercises {
+        let media_opt = match ex {
+            Exercise::MultipleChoice { media, .. }
+            | Exercise::FillBlank { media, .. }
+            | Exercise::MatchPairs { media, .. }
+            | Exercise::OrderSequence { media, .. }
+            | Exercise::TrueFalseSpot { media, .. }
+            | Exercise::GuidedActivity { media, .. } => media,
+        };
+        if let Some(m) = media_opt {
+            if let Some(ref mut u) = m.url {
+                *u = resolve_fn(u);
+            }
+        }
+    }
+}
+
+/// Portable Unified Topic JSON (v2) shared by Quest Path & 3D Island modes,
+/// used for both export and import.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortableTopicJson {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_topic_difficulty")]
+    pub difficulty: String,
+    #[serde(default = "default_emoji")]
+    pub icon_emoji: String,
+    #[serde(default = "default_accent")]
+    pub accent_color: String,
+    #[serde(default = "default_biome")]
+    pub biome: String,
+    #[serde(default)]
+    pub learning_goal: String,
+    #[serde(default = "default_activity_mode")]
+    pub activity_mode: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub units: Vec<PortableUnitJson>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortableUnitJson {
+    #[serde(default)]
+    pub order_index: i32,
+    pub title: String,
+    #[serde(default, alias = "summary_content")]
+    pub description: String,
+    #[serde(default = "default_color_theme")]
+    pub color_theme: String,
+    #[serde(default = "default_building_type")]
+    pub building_type: String,
+    #[serde(default)]
+    pub learning_objectives: Vec<String>,
+    #[serde(default)]
+    pub levels: Vec<PortableLevelJson>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortableLevelJson {
+    #[serde(default)]
+    pub order_index: i32,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default = "default_level_type")]
+    pub level_type: String,
+    #[serde(default = "default_level_difficulty")]
+    pub difficulty: String,
+    #[serde(default = "default_xp_reward")]
+    pub xp_reward: i32,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub content_json: Option<LevelContentJson>,
+    #[serde(default)]
+    pub concept_cards: Vec<ConceptCard>,
+    #[serde(default)]
+    pub exercises: Vec<Exercise>,
+}
+
+fn default_schema_version() -> u32 {
+    2
+}
+fn default_topic_difficulty() -> String {
+    "beginner".to_string()
+}
+fn default_biome() -> String {
+    "meadow".to_string()
+}
+fn default_activity_mode() -> String {
+    "auto".to_string()
+}
+fn default_building_type() -> String {
+    "hut".to_string()
+}
+fn default_level_difficulty() -> String {
+    "easy".to_string()
 }
 
 pub fn validate_and_prepare_correction(
@@ -804,5 +1167,95 @@ mod tests {
             }
             _ => panic!("Expected GuidedActivity from alias"),
         }
+    }
+
+    #[test]
+    fn normalize_level_content_populates_blocks_and_syncs_summary() {
+        let mut content = LevelContentJson {
+            concept_cards: vec![
+                ConceptCard {
+                    id: String::new(),
+                    title: "Legacy Card".into(),
+                    body: "Body explanation here.".into(),
+                    key_takeaway: "Remember this key rule.".into(),
+                    mnemonic: Some("Short hook".into()),
+                    example: Some("let x = 1;".into()),
+                    blocks: vec![],
+                },
+                ConceptCard {
+                    id: "card_blocks".into(),
+                    title: "Block Card".into(),
+                    body: String::new(),
+                    key_takeaway: String::new(),
+                    mnemonic: None,
+                    example: None,
+                    blocks: vec![
+                        ContentBlock::Text {
+                            id: String::new(),
+                            content: "Paragraph from block.".into(),
+                        },
+                        ContentBlock::Callout {
+                            id: String::new(),
+                            variant: "takeaway".into(),
+                            title: None,
+                            content: "Takeaway from block.".into(),
+                        },
+                    ],
+                },
+            ],
+            exercises: vec![],
+        };
+
+        normalize_level_content(&mut content);
+        assert_eq!(content.concept_cards[0].id, "c1");
+        assert_eq!(content.concept_cards[0].blocks.len(), 4);
+        assert_eq!(content.concept_cards[1].body, "Paragraph from block.");
+        assert_eq!(content.concept_cards[1].key_takeaway, "Takeaway from block.");
+        assert!(validate_concept_card(&content.concept_cards[1]).is_ok());
+    }
+
+    #[test]
+    fn portable_topic_json_roundtrip() {
+        let json = r#"{
+            "schema_version": 2,
+            "title": "Unified Topic",
+            "biome": "alpine",
+            "units": [
+                {
+                    "order_index": 1,
+                    "title": "Unit 1",
+                    "building_type": "observatory",
+                    "levels": [
+                        {
+                            "order_index": 1,
+                            "title": "Lesson 1",
+                            "difficulty": "hard",
+                            "content_json": {
+                                "concept_cards": [{
+                                    "id": "c1",
+                                    "title": "Card",
+                                    "blocks": [{"type": "text", "id": "b1", "content": "Hello"}]
+                                }],
+                                "exercises": []
+                            }
+                        }
+                    ]
+                }
+            ]
+        }"#;
+        let parsed: PortableTopicJson = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.biome, "alpine");
+        assert_eq!(parsed.units[0].building_type, "observatory");
+        assert_eq!(parsed.units[0].levels[0].difficulty, "hard");
+        assert_eq!(
+            parsed.units[0].levels[0]
+                .content_json
+                .as_ref()
+                .unwrap()
+                .concept_cards[0]
+                .blocks
+                .len(),
+            1
+        );
     }
 }

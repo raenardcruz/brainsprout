@@ -3,6 +3,7 @@ import { ref, watch } from 'vue';
 import { ArrowUp, ArrowDown } from 'lucide-vue-next';
 import type { OrderSequenceExercise } from '../../types';
 import { useAudioStore } from '../../stores/audio';
+import MediaAttachmentView from '../blocks/MediaAttachmentView.vue';
 
 const props = defineProps<{
   exercise: OrderSequenceExercise;
@@ -46,6 +47,7 @@ function move(idx: number, delta: -1 | 1) {
 <template>
   <div class="space-y-4">
     <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
+    <MediaAttachmentView v-if="exercise.media" :media="exercise.media" />
     <p class="text-xs font-bold text-gray-500">
       Arrange the steps from first (top) to last (bottom).
     </p>

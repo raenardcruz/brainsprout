@@ -7,12 +7,15 @@ use crate::{
     error::AppError,
     models::{
         curriculum::{
-            enforce_image_budget, GeneratedLevelSpec, LevelContentJson, Stage1CourseResponse,
-            Stage2UnitResponse, UnitOutline,
+            enforce_image_budget, normalize_level_content, GeneratedLevelSpec, LevelContentJson,
+            Stage1CourseResponse, Stage2UnitResponse, UnitOutline,
         },
         topic::{CreateTopicRequest, LevelRow, TopicDocumentRow, TopicRow, UnitRow},
     },
     services::{
+        ai_pipeline::{
+            guard_topic_input, repair_unit_levels, review_and_score_unit, QualityReport,
+        },
         documents::{
             prepared_docs_to_gemini_parts, stored_docs_to_gemini_parts,
             validate_and_prepare_documents,
@@ -21,9 +24,13 @@ use crate::{
             generate_image, generate_json_with_documents, resolve_runtime_ai_config,
             RuntimeAiConfig,
         },
+        island_layout::{
+            default_building_for_unit, default_level_difficulty, ensure_user_island_initialized,
+            normalize_biome, pick_biome_for_topic_seed,
+        },
         prompts::{
-            normalize_activity_mode, pedagogical_system_prompt_for, stage1_user_prompt,
-            stage2_unit_prompt, Stage1PromptParams, Stage2PromptParams,
+            normalize_activity_mode, normalize_age_band, pedagogical_system_prompt_for,
+            stage1_user_prompt, stage2_unit_prompt, Stage1PromptParams, Stage2PromptParams,
         },
         storage::save_level_image,
     },
@@ -108,14 +115,47 @@ pub async fn create_topic_and_start_background(
     user_id: Uuid,
     req: CreateTopicRequest,
 ) -> Result<TopicRow, AppError> {
-    let prepared_docs = validate_and_prepare_documents(&req.documents)?;
+    create_topic_with_progress(state, user_id, req, None).await
+}
+
+async fn fail_if_job(state: &AppState, job_id: Option<Uuid>, step_key: &str, err: &AppError) {
+    if let Some(jid) = job_id {
+        state
+            .gen_jobs
+            .fail_job(jid, step_key, &err.to_string())
+            .await;
+    }
+}
+
+pub async fn create_topic_with_progress(
+    state: &AppState,
+    user_id: Uuid,
+    req: CreateTopicRequest,
+    job_id: Option<Uuid>,
+) -> Result<TopicRow, AppError> {
+    if let Some(jid) = job_id {
+        state
+            .gen_jobs
+            .start_step(jid, "guard", "Validating files & checking topic relevance...")
+            .await;
+    }
+
+    let prepared_docs = match validate_and_prepare_documents(&req.documents) {
+        Ok(docs) => docs,
+        Err(e) => {
+            fail_if_job(state, job_id, "guard", &e).await;
+            return Err(e);
+        }
+    };
     let raw_prompt = req.prompt.trim();
 
     if prepared_docs.is_empty() && raw_prompt.len() < 3 {
-        return Err(AppError::BadRequest(
+        let err = AppError::BadRequest(
             "Please enter what you want to learn (at least 3 characters) or upload a source file."
                 .to_string(),
-        ));
+        );
+        fail_if_job(state, job_id, "guard", &err).await;
+        return Err(err);
     }
 
     let prompt_clean: String = if raw_prompt.is_empty() {
@@ -141,16 +181,85 @@ pub async fn create_topic_and_start_background(
         .unwrap_or_else(|| "Practical mastery and long-term recall".to_string());
     let units_count = req.units_count.unwrap_or(3).clamp(2, 5);
     let activity_mode = normalize_activity_mode(req.activity_mode.as_deref());
+    let age_band: &'static str = match req.age_band.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => normalize_age_band(Some(raw)),
+        _ => {
+            let user_band: Option<(String,)> =
+                sqlx::query_as("SELECT learner_age_band FROM users WHERE id = $1")
+                    .bind(user_id)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .unwrap_or(None);
+            normalize_age_band(user_band.as_ref().map(|(b,)| b.as_str()))
+        }
+    };
 
-    let ai = resolve_runtime_ai_config(state).await?;
+    let ai = match resolve_runtime_ai_config(state).await {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            fail_if_job(state, job_id, "guard", &e).await;
+            return Err(e);
+        }
+    };
 
     let doc_parts = prepared_docs_to_gemini_parts(&prepared_docs);
     let doc_names: Vec<String> = prepared_docs.iter().map(|d| d.filename.clone()).collect();
-    let sys_prompt = pedagogical_system_prompt_for(!prepared_docs.is_empty(), activity_mode);
+
+    // Step 1: GUARD
+    let guard_verdict = match guard_topic_input(
+        &state.http,
+        &ai,
+        &prompt_clean,
+        &learning_goal,
+        &doc_parts,
+        &doc_names,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            fail_if_job(state, job_id, "guard", &e).await;
+            return Err(e);
+        }
+    };
+
+    if !guard_verdict.allowed {
+        let err = AppError::BadRequest(format!(
+            "Request blocked by Guard: {}",
+            guard_verdict.reason
+        ));
+        fail_if_job(state, job_id, "guard", &err).await;
+        return Err(err);
+    }
+
+    if let Some(jid) = job_id {
+        let detail = if doc_names.is_empty() {
+            "Verified educational topic & safe prompt".to_string()
+        } else {
+            format!(
+                "Verified topic & {} grounded document(s)",
+                doc_names.len()
+            )
+        };
+        state.gen_jobs.complete_step(jid, "guard", &detail, false).await;
+        state
+            .gen_jobs
+            .start_step(
+                jid,
+                "learn",
+                &format!("Generating {units_count}-unit roadmap & Unit 1 lessons..."),
+            )
+            .await;
+    }
+
+    // Step 2: LEARN
+    let sys_prompt =
+        pedagogical_system_prompt_for(!prepared_docs.is_empty(), activity_mode, age_band);
 
     let stage1_prompt = stage1_user_prompt(Stage1PromptParams {
         topic_prompt: &prompt_clean,
         difficulty: &difficulty,
+        age_band,
         learning_goal: &learning_goal,
         units_count,
         max_images_per_unit: ai.max_images_per_unit,
@@ -158,7 +267,7 @@ pub async fn create_topic_and_start_background(
         document_names: &doc_names,
     });
 
-    let mut stage1: Stage1CourseResponse = generate_json_with_documents(
+    let mut stage1: Stage1CourseResponse = match generate_json_with_documents(
         &state.http,
         &ai.api_key,
         &ai.text_model_id,
@@ -166,12 +275,21 @@ pub async fn create_topic_and_start_background(
         &doc_parts,
         &stage1_prompt,
     )
-    .await?;
+    .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            fail_if_job(state, job_id, "learn", &e).await;
+            return Err(e);
+        }
+    };
 
     if stage1.units_outline.is_empty() || stage1.unit_1_levels.is_empty() {
-        return Err(AppError::ExternalApi(
+        let err = AppError::ExternalApi(
             "AI returned an incomplete curriculum. Please try again.".to_string(),
-        ));
+        );
+        fail_if_job(state, job_id, "learn", &err).await;
+        return Err(err);
     }
 
     let max_imgs = if ai.image_generation_mode == "auto" {
@@ -180,6 +298,144 @@ pub async fn create_topic_and_start_background(
         0
     };
     enforce_image_budget(&mut stage1.unit_1_levels, max_imgs);
+
+    if let Some(jid) = job_id {
+        state
+            .gen_jobs
+            .complete_step(
+                jid,
+                "learn",
+                &format!(
+                    "Drafted \"{}\" ({} units, {} Unit 1 levels)",
+                    stage1.title,
+                    stage1.units_outline.len(),
+                    stage1.unit_1_levels.len()
+                ),
+                false,
+            )
+            .await;
+        state
+            .gen_jobs
+            .start_step(
+                jid,
+                "review",
+                "Auditing factual accuracy, document grounding & exercise validity...",
+            )
+            .await;
+    }
+
+    // Step 3: REVIEW & Step 4: SCORE
+    let unit1_title = stage1
+        .units_outline
+        .first()
+        .map(|u| u.title.as_str())
+        .unwrap_or("Unit 1");
+
+    let mut unit1_report: QualityReport = review_and_score_unit(
+        &state.http,
+        &ai,
+        &stage1.title,
+        &prompt_clean,
+        unit1_title,
+        &doc_parts,
+        &doc_names,
+        &stage1.unit_1_levels,
+    )
+    .await;
+
+    if let Some(jid) = job_id {
+        let issue_count = unit1_report.issues.len();
+        let review_detail = if issue_count == 0 {
+            "All concept cards & exercises passed audit".to_string()
+        } else {
+            format!("Audit flagged {issue_count} issue(s) to verify")
+        };
+        state
+            .gen_jobs
+            .complete_step(jid, "review", &review_detail, issue_count > 0)
+            .await;
+        state
+            .gen_jobs
+            .start_step(
+                jid,
+                "score",
+                &format!("Initial score: {}/100 — checking threshold...", unit1_report.overall_score),
+            )
+            .await;
+    }
+
+    let mut score_warning = false;
+    if !unit1_report.passed {
+        score_warning = true;
+        if let Some(jid) = job_id {
+            state
+                .gen_jobs
+                .update_step_detail(
+                    jid,
+                    "score",
+                    &format!(
+                        "Score {}/100 below threshold — repairing flagged issues...",
+                        unit1_report.overall_score
+                    ),
+                )
+                .await;
+        }
+        if let Ok(mut repaired) = repair_unit_levels(
+            &state.http,
+            &ai,
+            &stage1.title,
+            &prompt_clean,
+            unit1_title,
+            &doc_parts,
+            &doc_names,
+            &stage1.unit_1_levels,
+            &unit1_report.issues,
+        )
+        .await
+        {
+            enforce_image_budget(&mut repaired, max_imgs);
+            stage1.unit_1_levels = repaired;
+            let mut re_scored = review_and_score_unit(
+                &state.http,
+                &ai,
+                &stage1.title,
+                &prompt_clean,
+                unit1_title,
+                &doc_parts,
+                &doc_names,
+                &stage1.unit_1_levels,
+            )
+            .await;
+            re_scored.retried = true;
+            unit1_report = re_scored;
+        }
+    }
+
+    if let Some(jid) = job_id {
+        state
+            .gen_jobs
+            .set_quality_report(jid, unit1_report.clone())
+            .await;
+        let score_detail = if unit1_report.retried {
+            format!(
+                "Score {}/100 after auto-repair ({})",
+                unit1_report.overall_score,
+                if unit1_report.passed { "Passed" } else { "Saved with warnings" }
+            )
+        } else {
+            format!("Quality score {}/100 — Passed", unit1_report.overall_score)
+        };
+        state
+            .gen_jobs
+            .complete_step(jid, "score", &score_detail, score_warning)
+            .await;
+        state
+            .gen_jobs
+            .start_step(jid, "save", "Saving quest path, 3D island & queueing Units 2+...")
+            .await;
+    }
+
+    let unit1_report_json = serde_json::to_value(&unit1_report).ok();
 
     let topic_id = Uuid::new_v4();
     let share_code = generate_share_code();
@@ -201,16 +457,29 @@ pub async fn create_topic_and_start_background(
         }
     }
 
-    let mut tx = state.pool.begin().await?;
+    let biome = match req.biome.as_deref().map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto")) {
+        Some(b) => normalize_biome(Some(b)),
+        None => pick_biome_for_topic_seed(&stage1.title).to_string(),
+    };
+
+    let mut tx = match state.pool.begin().await {
+        Ok(t) => t,
+        Err(e) => {
+            let err = AppError::from(e);
+            fail_if_job(state, job_id, "save", &err).await;
+            return Err(err);
+        }
+    };
 
     let topic: TopicRow = sqlx::query_as(
         r#"
         INSERT INTO topics (
             id, creator_id, title, prompt, description, difficulty,
-            icon_emoji, accent_color, learning_goal, activity_mode, generation_status,
+            icon_emoji, accent_color, learning_goal, activity_mode, biome, age_band, source_type, generation_status,
+            quality_score, quality_report,
             share_code, share_link_enabled, is_public, published_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, FALSE, $13, CASE WHEN $13 THEN NOW() ELSE NULL END)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'ai', $13, $14, $15, $16, FALSE, $17, CASE WHEN $17 THEN NOW() ELSE NULL END)
         RETURNING *
         "#,
     )
@@ -224,7 +493,11 @@ pub async fn create_topic_and_start_background(
     .bind(&stage1.accent_color)
     .bind(&learning_goal)
     .bind(activity_mode)
+    .bind(&biome)
+    .bind(age_band)
     .bind(initial_topic_status)
+    .bind(unit1_report.overall_score)
+    .bind(&unit1_report_json)
     .bind(&share_code)
     .bind(is_public)
     .fetch_one(&mut *tx)
@@ -260,6 +533,17 @@ pub async fn create_topic_and_start_background(
         let order_index = (idx + 1) as i32;
         let is_unit_one = order_index == 1;
         let unit_status = if is_unit_one { "ready" } else { "pending" };
+        let unit_stage = if is_unit_one { "ready" } else { "queued" };
+        let unit_q_score = if is_unit_one {
+            Some(unit1_report.overall_score)
+        } else {
+            None
+        };
+        let unit_q_report = if is_unit_one {
+            unit1_report_json.clone()
+        } else {
+            None
+        };
         let theme = if unit_outline.color_theme.trim().is_empty() {
             themes[idx % themes.len()].to_string()
         } else {
@@ -269,13 +553,16 @@ pub async fn create_topic_and_start_background(
         let objectives_json = serde_json::to_value(&unit_outline.learning_objectives)
             .unwrap_or_else(|_| json!([]));
 
+        let building_type = default_building_for_unit(&biome, order_index);
+
         sqlx::query(
             r#"
             INSERT INTO units (
                 id, topic_id, order_index, title, description,
-                color_theme, learning_objectives, generation_status
+                color_theme, building_type, learning_objectives, generation_status,
+                generation_stage, quality_score, quality_report
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             "#,
         )
         .bind(unit_id)
@@ -284,26 +571,33 @@ pub async fn create_topic_and_start_background(
         .bind(&unit_outline.title)
         .bind(&unit_outline.description)
         .bind(&theme)
+        .bind(building_type)
         .bind(objectives_json)
         .bind(unit_status)
+        .bind(unit_stage)
+        .bind(unit_q_score)
+        .bind(unit_q_report)
         .execute(&mut *tx)
         .await?;
 
         if is_unit_one {
-            for (l_idx, lvl) in stage1.unit_1_levels.iter().enumerate() {
+            for (l_idx, lvl) in stage1.unit_1_levels.iter_mut().enumerate() {
                 let level_id = Uuid::new_v4();
                 let lvl_order = (l_idx + 1) as i32;
+                let lvl_type = normalize_level_type(&lvl.level_type);
+                let lvl_diff = default_level_difficulty(lvl_order, lvl_type);
                 let image_status = if lvl.needs_image { "pending" } else { "none" };
+                normalize_level_content(&mut lvl.content);
                 let content_val = serde_json::to_value(&lvl.content).unwrap_or_else(|_| json!({}));
 
                 sqlx::query(
                     r#"
                     INSERT INTO levels (
                         id, unit_id, topic_id, order_index, title, subtitle,
-                        level_type, xp_reward, needs_image, image_prompt,
+                        level_type, difficulty, xp_reward, needs_image, image_prompt,
                         image_status, content_json
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                     "#,
                 )
                 .bind(level_id)
@@ -312,7 +606,8 @@ pub async fn create_topic_and_start_background(
                 .bind(lvl_order)
                 .bind(&lvl.title)
                 .bind(&lvl.subtitle)
-                .bind(normalize_level_type(&lvl.level_type))
+                .bind(lvl_type)
+                .bind(lvl_diff)
                 .bind(lvl.xp_reward.clamp(10, 60))
                 .bind(lvl.needs_image)
                 .bind(&lvl.image_prompt)
@@ -338,13 +633,15 @@ pub async fn create_topic_and_start_background(
             for (l_idx, stub) in stubs.iter().enumerate() {
                 let level_id = Uuid::new_v4();
                 let lvl_order = (l_idx + 1) as i32;
+                let lvl_type = normalize_level_type(&stub.level_type);
+                let lvl_diff = default_level_difficulty(lvl_order, lvl_type);
                 sqlx::query(
                     r#"
                     INSERT INTO levels (
                         id, unit_id, topic_id, order_index, title, subtitle,
-                        level_type, xp_reward, needs_image, image_status
+                        level_type, difficulty, xp_reward, needs_image, image_status
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, 20, FALSE, 'none')
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 20, FALSE, 'none')
                     "#,
                 )
                 .bind(level_id)
@@ -353,14 +650,15 @@ pub async fn create_topic_and_start_background(
                 .bind(lvl_order)
                 .bind(&stub.title)
                 .bind(&stub.subtitle)
-                .bind(normalize_level_type(&stub.level_type))
+                .bind(lvl_type)
+                .bind(lvl_diff)
                 .execute(&mut *tx)
                 .await?;
             }
         }
     }
 
-    // Enroll creator
+    // Enroll creator and initialize 3D island state
     sqlx::query(
         r#"
         INSERT INTO topic_enrollments (id, user_id, topic_id, role)
@@ -373,7 +671,17 @@ pub async fn create_topic_and_start_background(
     .execute(&mut *tx)
     .await?;
 
+    ensure_user_island_initialized(&mut tx, user_id, topic_id, &biome).await?;
+
     tx.commit().await?;
+
+    if let Some(jid) = job_id {
+        state
+            .gen_jobs
+            .complete_step(jid, "save", "Course saved! Opening your learning path...", false)
+            .await;
+        state.gen_jobs.complete_job(jid, topic_id).await;
+    }
 
     let state_bg = state.clone();
     let outline_clone = stage1.units_outline.clone();
@@ -465,7 +773,7 @@ async fn run_background_generation(
                 e
             );
             let _ = sqlx::query(
-                "UPDATE units SET generation_status = 'failed', generation_error = $2 WHERE id = $1",
+                "UPDATE units SET generation_status = 'failed', generation_stage = 'failed', generation_error = $2 WHERE id = $1",
             )
             .bind(unit.id)
             .bind(e.to_string())
@@ -498,7 +806,7 @@ pub async fn retry_unit_generation(
     let ai = resolve_runtime_ai_config(state).await?;
     let mut prior_takeaways = load_prior_takeaways(&state.pool, topic_id, unit.order_index).await;
 
-    sqlx::query("UPDATE units SET generation_status = 'generating', generation_error = NULL WHERE id = $1")
+    sqlx::query("UPDATE units SET generation_status = 'generating', generation_stage = 'learn', generation_error = NULL WHERE id = $1")
         .bind(unit_id)
         .execute(&state.pool)
         .await?;
@@ -513,7 +821,7 @@ pub async fn retry_unit_generation(
             generate_single_unit(&state_bg, &ai, &topic, &unit, None, &mut prior_takeaways).await
         {
             let _ = sqlx::query(
-                "UPDATE units SET generation_status = 'failed', generation_error = $2 WHERE id = $1",
+                "UPDATE units SET generation_status = 'failed', generation_stage = 'failed', generation_error = $2 WHERE id = $1",
             )
             .bind(unit.id)
             .bind(e.to_string())
@@ -526,6 +834,14 @@ pub async fn retry_unit_generation(
     Ok(())
 }
 
+async fn set_unit_stage(pool: &PgPool, unit_id: Uuid, stage: &str) {
+    let _ = sqlx::query("UPDATE units SET generation_stage = $2 WHERE id = $1")
+        .bind(unit_id)
+        .bind(stage)
+        .execute(pool)
+        .await;
+}
+
 async fn generate_single_unit(
     state: &AppState,
     ai: &RuntimeAiConfig,
@@ -535,7 +851,7 @@ async fn generate_single_unit(
     prior_takeaways: &mut Vec<String>,
 ) -> Result<(), AppError> {
     sqlx::query(
-        "UPDATE units SET generation_status = 'generating', generation_error = NULL WHERE id = $1",
+        "UPDATE units SET generation_status = 'generating', generation_stage = 'learn', generation_error = NULL WHERE id = $1",
     )
     .bind(unit.id)
     .execute(&state.pool)
@@ -574,12 +890,14 @@ async fn generate_single_unit(
             .await?;
     let doc_parts = stored_docs_to_gemini_parts(&docs);
     let doc_names: Vec<String> = docs.iter().map(|d| d.filename.clone()).collect();
-    let sys_prompt = pedagogical_system_prompt_for(!docs.is_empty(), &topic.activity_mode);
+    let sys_prompt =
+        pedagogical_system_prompt_for(!docs.is_empty(), &topic.activity_mode, &topic.age_band);
 
     let prompt = stage2_unit_prompt(Stage2PromptParams {
         topic_title: &topic.title,
         topic_prompt: &topic.prompt,
         difficulty: &topic.difficulty,
+        age_band: &topic.age_band,
         unit_order: unit.order_index,
         unit_title: &unit.title,
         unit_description: &unit.description,
@@ -615,28 +933,79 @@ async fn generate_single_unit(
     };
     enforce_image_budget(&mut resp.levels, max_imgs);
 
+    set_unit_stage(&state.pool, unit.id, "review").await;
+    let mut unit_report = review_and_score_unit(
+        &state.http,
+        ai,
+        &topic.title,
+        &topic.prompt,
+        &unit.title,
+        &doc_parts,
+        &doc_names,
+        &resp.levels,
+    )
+    .await;
+
+    set_unit_stage(&state.pool, unit.id, "score").await;
+    if !unit_report.passed {
+        if let Ok(mut repaired) = repair_unit_levels(
+            &state.http,
+            ai,
+            &topic.title,
+            &topic.prompt,
+            &unit.title,
+            &doc_parts,
+            &doc_names,
+            &resp.levels,
+            &unit_report.issues,
+        )
+        .await
+        {
+            enforce_image_budget(&mut repaired, max_imgs);
+            resp.levels = repaired;
+            let mut re_scored = review_and_score_unit(
+                &state.http,
+                ai,
+                &topic.title,
+                &topic.prompt,
+                &unit.title,
+                &doc_parts,
+                &doc_names,
+                &resp.levels,
+            )
+            .await;
+            re_scored.retried = true;
+            unit_report = re_scored;
+        }
+    }
+    let unit_report_json = serde_json::to_value(&unit_report).ok();
+
     let mut image_jobs: Vec<(Uuid, String)> = Vec::new();
     let mut tx = state.pool.begin().await?;
 
-    for (idx, lvl) in resp.levels.iter().enumerate() {
+    for (idx, lvl) in resp.levels.iter_mut().enumerate() {
         let lvl_order = (idx + 1) as i32;
         let existing = existing_levels.iter().find(|e| e.order_index == lvl_order);
+        normalize_level_content(&mut lvl.content);
         let content_val = serde_json::to_value(&lvl.content).unwrap_or_else(|_| json!({}));
         let image_status = if lvl.needs_image { "pending" } else { "none" };
+        let lvl_type = normalize_level_type(&lvl.level_type);
+        let lvl_diff = default_level_difficulty(lvl_order, lvl_type);
 
         let level_id = if let Some(ex) = existing {
             sqlx::query(
                 r#"
                 UPDATE levels
-                SET title = $2, subtitle = $3, level_type = $4, xp_reward = $5,
-                    needs_image = $6, image_prompt = $7, image_status = $8, content_json = $9
+                SET title = $2, subtitle = $3, level_type = $4, difficulty = $5, xp_reward = $6,
+                    needs_image = $7, image_prompt = $8, image_status = $9, content_json = $10
                 WHERE id = $1
                 "#,
             )
             .bind(ex.id)
             .bind(&lvl.title)
             .bind(&lvl.subtitle)
-            .bind(normalize_level_type(&lvl.level_type))
+            .bind(lvl_type)
+            .bind(lvl_diff)
             .bind(lvl.xp_reward.clamp(10, 60))
             .bind(lvl.needs_image)
             .bind(&lvl.image_prompt)
@@ -651,10 +1020,10 @@ async fn generate_single_unit(
                 r#"
                 INSERT INTO levels (
                     id, unit_id, topic_id, order_index, title, subtitle,
-                    level_type, xp_reward, needs_image, image_prompt,
+                    level_type, difficulty, xp_reward, needs_image, image_prompt,
                     image_status, content_json
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 "#,
             )
             .bind(new_id)
@@ -663,7 +1032,8 @@ async fn generate_single_unit(
             .bind(lvl_order)
             .bind(&lvl.title)
             .bind(&lvl.subtitle)
-            .bind(normalize_level_type(&lvl.level_type))
+            .bind(lvl_type)
+            .bind(lvl_diff)
             .bind(lvl.xp_reward.clamp(10, 60))
             .bind(lvl.needs_image)
             .bind(&lvl.image_prompt)
@@ -681,10 +1051,19 @@ async fn generate_single_unit(
         }
     }
 
+    let next_stage = if ai.image_generation_mode == "auto" && !image_jobs.is_empty() {
+        "images"
+    } else {
+        "ready"
+    };
+
     sqlx::query(
-        "UPDATE units SET generation_status = 'ready', generation_error = NULL WHERE id = $1",
+        "UPDATE units SET generation_status = 'ready', generation_stage = $2, quality_score = $3, quality_report = $4, generation_error = NULL WHERE id = $1",
     )
     .bind(unit.id)
+    .bind(next_stage)
+    .bind(unit_report.overall_score)
+    .bind(&unit_report_json)
     .execute(&mut *tx)
     .await?;
 
@@ -692,12 +1071,13 @@ async fn generate_single_unit(
 
     prior_takeaways.extend(extract_takeaways_from_levels(&resp.levels));
 
-    if ai.image_generation_mode == "auto" {
+    if ai.image_generation_mode == "auto" && !image_jobs.is_empty() {
         for (level_id, img_prompt) in image_jobs {
             if let Err(e) = process_level_image(state, ai, level_id, &img_prompt).await {
                 tracing::warn!("Image generation failed for level {level_id}: {e}");
             }
         }
+        set_unit_stage(&state.pool, unit.id, "ready").await;
     }
 
     Ok(())
@@ -756,16 +1136,28 @@ pub async fn refresh_topic_generation_status(pool: &PgPool, topic_id: Uuid) {
         "ready"
     };
 
-    let _ = sqlx::query("UPDATE topics SET generation_status = $2, updated_at = NOW() WHERE id = $1")
-        .bind(topic_id)
-        .bind(next_status)
-        .execute(pool)
-        .await;
+    let avg_quality: Option<i32> = sqlx::query_scalar(
+        "SELECT ROUND(AVG(quality_score))::INTEGER FROM units WHERE topic_id = $1 AND generation_status = 'ready' AND quality_score IS NOT NULL",
+    )
+    .bind(topic_id)
+    .fetch_one(pool)
+    .await
+    .ok()
+    .flatten();
+
+    let _ = sqlx::query(
+        "UPDATE topics SET generation_status = $2, quality_score = COALESCE($3, quality_score), updated_at = NOW() WHERE id = $1",
+    )
+    .bind(topic_id)
+    .bind(next_status)
+    .bind(avg_quality)
+    .execute(pool)
+    .await;
 }
 
 pub async fn recover_interrupted_jobs(pool: &PgPool) {
     let _ = sqlx::query(
-        "UPDATE units SET generation_status = 'failed', generation_error = 'Interrupted by server restart — click Retry' WHERE generation_status IN ('pending', 'generating')",
+        "UPDATE units SET generation_status = 'failed', generation_stage = 'failed', generation_error = 'Interrupted by server restart — click Retry' WHERE generation_status IN ('pending', 'generating')",
     )
     .execute(pool)
     .await;

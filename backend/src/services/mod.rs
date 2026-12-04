@@ -1,6 +1,11 @@
+pub mod ai_pipeline;
+pub mod ai_rate_limit;
 pub mod documents;
+pub mod fog;
 pub mod gemini;
+pub mod generation_jobs;
 pub mod generator;
+pub mod island_layout;
 pub mod level_correction;
 pub mod prompts;
 pub mod spaced_repetition;

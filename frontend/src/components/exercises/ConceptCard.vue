@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Lightbulb, Sparkles, ImageIcon, RefreshCw } from 'lucide-vue-next';
+import ContentBlockRenderer from '../blocks/ContentBlockRenderer.vue';
 import type { ConceptCard } from '../../types';
 
 withDefaults(
@@ -63,39 +64,44 @@ const emit = defineEmits<{
       </div>
 
       <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ card.title }}</h2>
-      <p class="text-base font-semibold text-gray-700 leading-relaxed whitespace-pre-line">
-        {{ card.body }}
-      </p>
 
-      <div class="p-4 rounded-2xl bg-green-50 border-2 border-[#10B981]/40">
-        <div class="text-xs font-extrabold uppercase tracking-wider text-[#059669] mb-1">
-          Key Takeaway
-        </div>
-        <div class="font-bold text-[#065F46]">{{ card.key_takeaway }}</div>
-      </div>
+      <ContentBlockRenderer v-if="card.blocks && card.blocks.length > 0" :blocks="card.blocks" />
 
-      <div
-        v-if="card.mnemonic"
-        class="p-4 rounded-2xl bg-amber-50 border-2 border-amber-200 flex items-start gap-3"
-      >
-        <Lightbulb class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-        <div>
-          <div class="text-xs font-extrabold uppercase tracking-wider text-amber-700">
-            Memory Hook
+      <template v-else>
+        <p class="text-base font-semibold text-gray-700 leading-relaxed whitespace-pre-line">
+          {{ card.body }}
+        </p>
+
+        <div class="p-4 rounded-2xl bg-green-50 border-2 border-[#10B981]/40">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-[#059669] mb-1">
+            Key Takeaway
           </div>
-          <div class="text-sm font-bold text-amber-900 mt-0.5">{{ card.mnemonic }}</div>
+          <div class="font-bold text-[#065F46]">{{ card.key_takeaway }}</div>
         </div>
-      </div>
 
-      <div
-        v-if="card.example"
-        class="p-4 rounded-2xl bg-slate-50 border-2 border-slate-200 text-xs sm:text-sm font-mono text-slate-800 whitespace-pre-wrap overflow-x-auto break-words"
-      >
-        <div class="font-sans text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
-          Example
+        <div
+          v-if="card.mnemonic"
+          class="p-4 rounded-2xl bg-amber-50 border-2 border-amber-200 flex items-start gap-3"
+        >
+          <Lightbulb class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <div class="text-xs font-extrabold uppercase tracking-wider text-amber-700">
+              Memory Hook
+            </div>
+            <div class="text-sm font-bold text-amber-900 mt-0.5">{{ card.mnemonic }}</div>
+          </div>
         </div>
-        {{ card.example }}
-      </div>
+
+        <div
+          v-if="card.example"
+          class="p-4 rounded-2xl bg-slate-50 border-2 border-slate-200 text-xs sm:text-sm font-mono text-slate-800 whitespace-pre-wrap overflow-x-auto break-words"
+        >
+          <div class="font-sans text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
+            Example
+          </div>
+          {{ card.example }}
+        </div>
+      </template>
     </div>
   </div>
 </template>

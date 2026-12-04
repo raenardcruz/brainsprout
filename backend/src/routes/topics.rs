@@ -8,16 +8,25 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     middleware::auth::{AiApprovedUser, AuthUser},
-    models::topic::{
-        CreateTopicRequest, LevelRow, LevelWithProgressDto, PublishTopicRequest, TopicDetailDto,
-        TopicDocumentMetaDto, TopicRow, TopicSummaryDto, UnitRow, UnitWithLevelsDto,
-        UpdateTopicTagsRequest,
+    models::{
+        curriculum::{
+            normalize_level_content, resolve_content_media_urls, LevelContentJson,
+            PortableLevelJson, PortableTopicJson, PortableUnitJson,
+        },
+        topic::{
+            CreateTopicRequest, LevelRow, LevelWithProgressDto, PublishTopicRequest,
+            TopicDetailDto, TopicDocumentMetaDto, TopicRow, TopicSummaryDto, UnitRow,
+            UnitWithLevelsDto, UpdateTopicTagsRequest,
+        },
     },
     services::{
+        ai_rate_limit::AiActionKind,
+        documents::validate_and_prepare_documents,
         gemini::resolve_runtime_ai_config,
+        generation_jobs::GenerationJobSnapshot,
         generator::{
-            create_topic_and_start_background, process_level_image, retry_unit_generation,
-            sync_topic_tags_tx,
+            create_topic_and_start_background, create_topic_with_progress, process_level_image,
+            retry_unit_generation, sync_topic_tags_tx,
         },
         storage::{delete_stored_image_best_effort, resolve_stored_image_url},
         topic_improvement::{
@@ -47,8 +56,13 @@ pub async fn list_topics(
         accent_color: String,
         learning_goal: String,
         activity_mode: String,
+        biome: String,
+        age_band: String,
+        source_type: String,
         document_count: i64,
         generation_status: String,
+        quality_score: Option<i32>,
+        quality_report: Option<Value>,
         share_code: String,
         share_link_enabled: bool,
         is_public: bool,
@@ -60,6 +74,9 @@ pub async fn list_topics(
         levels_completed: i32,
         total_xp: i32,
         total_score: i32,
+        island_wood: i32,
+        island_stone: i32,
+        island_shields: i32,
         due_mistakes_count: i64,
         last_played_at: Option<chrono::DateTime<chrono::Utc>>,
         created_at: chrono::DateTime<chrono::Utc>,
@@ -80,8 +97,13 @@ pub async fn list_topics(
             t.accent_color,
             t.learning_goal,
             t.activity_mode,
+            t.biome,
+            t.age_band,
+            t.source_type,
             (SELECT COUNT(*) FROM topic_documents d WHERE d.topic_id = t.id) AS document_count,
             t.generation_status,
+            t.quality_score,
+            t.quality_report,
             t.share_code,
             t.share_link_enabled,
             t.is_public,
@@ -99,6 +121,9 @@ pub async fn list_topics(
             e.levels_completed,
             e.total_xp,
             e.total_score,
+            e.island_wood,
+            e.island_stone,
+            e.island_shields,
             (SELECT COUNT(*) FROM user_mistake_reviews m WHERE m.topic_id = t.id AND m.user_id = $1 AND m.next_review_at <= NOW()) AS due_mistakes_count,
             e.last_played_at,
             t.created_at
@@ -128,8 +153,13 @@ pub async fn list_topics(
             accent_color: r.accent_color,
             learning_goal: r.learning_goal,
             activity_mode: r.activity_mode,
+            biome: r.biome,
+            age_band: r.age_band,
+            source_type: r.source_type,
             document_count: r.document_count,
             generation_status: r.generation_status,
+            quality_score: r.quality_score,
+            quality_report: r.quality_report,
             share_code: r.share_code,
             share_link_enabled: r.share_link_enabled,
             is_public: r.is_public,
@@ -141,6 +171,9 @@ pub async fn list_topics(
             levels_completed: r.levels_completed,
             total_xp: r.total_xp,
             total_score: r.total_score,
+            island_wood: r.island_wood,
+            island_stone: r.island_stone,
+            island_shields: r.island_shields,
             due_mistakes_count: r.due_mistakes_count,
             last_played_at: r.last_played_at,
             created_at: r.created_at,
@@ -155,8 +188,65 @@ pub async fn create_topic(
     AiApprovedUser(auth): AiApprovedUser,
     Json(req): Json<CreateTopicRequest>,
 ) -> Result<Json<TopicRow>, AppError> {
+    state
+        .ai_rate_limiter
+        .check_and_record(auth.id, auth.is_admin, AiActionKind::TopicGeneration)
+        .await?;
     let topic = create_topic_and_start_background(&state, auth.id, req).await?;
     Ok(Json(topic))
+}
+
+pub async fn create_topic_job(
+    State(state): State<AppState>,
+    AiApprovedUser(auth): AiApprovedUser,
+    Json(req): Json<CreateTopicRequest>,
+) -> Result<Json<GenerationJobSnapshot>, AppError> {
+    state
+        .ai_rate_limiter
+        .check_and_record(auth.id, auth.is_admin, AiActionKind::TopicGeneration)
+        .await?;
+
+    let prepared_docs = validate_and_prepare_documents(&req.documents)?;
+    if prepared_docs.is_empty() && req.prompt.trim().len() < 3 {
+        return Err(AppError::BadRequest(
+            "Please enter what you want to learn (at least 3 characters) or upload a source file."
+                .to_string(),
+        ));
+    }
+    let _ = resolve_runtime_ai_config(&state).await?;
+
+    let snapshot = state.gen_jobs.create_job(auth.id).await;
+    let job_id = snapshot.job_id;
+    let state_bg = state.clone();
+    let user_id = auth.id;
+
+    tokio::spawn(async move {
+        if let Err(err) = create_topic_with_progress(&state_bg, user_id, req, Some(job_id)).await {
+            if let Ok(curr) = state_bg.gen_jobs.get_snapshot(job_id, user_id, true).await {
+                if curr.status == "running" {
+                    let step_key = curr.current_step.clone();
+                    state_bg
+                        .gen_jobs
+                        .fail_job(job_id, &step_key, &err.to_string())
+                        .await;
+                }
+            }
+        }
+    });
+
+    Ok(Json(snapshot))
+}
+
+pub async fn get_topic_job(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(job_id): Path<Uuid>,
+) -> Result<Json<GenerationJobSnapshot>, AppError> {
+    let snapshot = state
+        .gen_jobs
+        .get_snapshot(job_id, auth.id, auth.is_admin)
+        .await?;
+    Ok(Json(snapshot))
 }
 
 pub async fn get_topic(
@@ -178,7 +268,12 @@ pub async fn get_topic(
         accent_color: String,
         learning_goal: String,
         activity_mode: String,
+        biome: String,
+        age_band: String,
+        source_type: String,
         generation_status: String,
+        quality_score: Option<i32>,
+        quality_report: Option<Value>,
         share_code: String,
         share_link_enabled: bool,
         is_public: bool,
@@ -187,6 +282,9 @@ pub async fn get_topic(
         enrollment_xp: i32,
         enrollment_score: i32,
         levels_completed: i32,
+        island_wood: i32,
+        island_stone: i32,
+        island_shields: i32,
     }
 
     let topic: TopicJoined = sqlx::query_as(
@@ -194,7 +292,8 @@ pub async fn get_topic(
         SELECT
             t.id, t.creator_id, c.username AS creator_username, e.role,
             t.title, t.prompt, t.description, t.difficulty, t.icon_emoji,
-            t.accent_color, t.learning_goal, t.activity_mode, t.generation_status, t.share_code,
+            t.accent_color, t.learning_goal, t.activity_mode, t.biome, t.age_band, t.source_type,
+            t.generation_status, t.quality_score, t.quality_report, t.share_code,
             t.share_link_enabled,
             t.is_public,
             t.published_at,
@@ -207,7 +306,10 @@ pub async fn get_topic(
             ) AS tags,
             e.total_xp AS enrollment_xp,
             e.total_score AS enrollment_score,
-            e.levels_completed
+            e.levels_completed,
+            e.island_wood,
+            e.island_stone,
+            e.island_shields
         FROM topic_enrollments e
         JOIN topics t ON t.id = e.topic_id
         JOIN users c ON c.id = t.creator_id
@@ -263,10 +365,11 @@ pub async fn get_topic(
         stars: i32,
         xp_earned: i32,
         attempts: i32,
+        island_reward_claimed: bool,
     }
 
     let progress_rows: Vec<ProgRow> = sqlx::query_as(
-        "SELECT level_id, completed, best_score, best_accuracy, stars, xp_earned, attempts FROM user_level_progress WHERE user_id = $1 AND topic_id = $2",
+        "SELECT level_id, completed, best_score, best_accuracy, stars, xp_earned, attempts, island_reward_claimed FROM user_level_progress WHERE user_id = $1 AND topic_id = $2",
     )
     .bind(auth.id)
     .bind(topic_id)
@@ -300,6 +403,18 @@ pub async fn get_topic(
                 .image_url
                 .map(|u| resolve_stored_image_url(&u, r2_public_base_url.as_deref()));
 
+            let resolved_content_json = lvl.content_json.map(|raw_val| {
+                if let Ok(mut parsed) = serde_json::from_value::<LevelContentJson>(raw_val.clone()) {
+                    normalize_level_content(&mut parsed);
+                    resolve_content_media_urls(&mut parsed, &|u| {
+                        resolve_stored_image_url(u, r2_public_base_url.as_deref())
+                    });
+                    serde_json::to_value(parsed).unwrap_or(raw_val)
+                } else {
+                    raw_val
+                }
+            });
+
             level_dtos.push(LevelWithProgressDto {
                 id: lvl.id,
                 unit_id: lvl.unit_id,
@@ -307,12 +422,13 @@ pub async fn get_topic(
                 title: lvl.title,
                 subtitle: lvl.subtitle,
                 level_type: lvl.level_type,
+                difficulty: lvl.difficulty,
                 xp_reward: lvl.xp_reward,
                 needs_image: lvl.needs_image,
                 image_prompt: lvl.image_prompt,
                 image_url: resolved_image_url,
                 image_status: lvl.image_status,
-                content_json: lvl.content_json,
+                content_json: resolved_content_json,
                 unlocked,
                 completed,
                 best_score: prog.map(|p| p.best_score).unwrap_or(0),
@@ -320,6 +436,7 @@ pub async fn get_topic(
                 stars: prog.map(|p| p.stars).unwrap_or(0),
                 xp_earned: prog.map(|p| p.xp_earned).unwrap_or(0),
                 attempts: prog.map(|p| p.attempts).unwrap_or(0),
+                island_reward_claimed: prog.map(|p| p.island_reward_claimed).unwrap_or(false),
             });
         }
 
@@ -329,9 +446,13 @@ pub async fn get_topic(
             title: unit.title,
             description: unit.description,
             color_theme: unit.color_theme,
+            building_type: unit.building_type,
             learning_objectives: unit.learning_objectives,
             generation_status: unit.generation_status,
+            generation_stage: unit.generation_stage,
             generation_error: unit.generation_error,
+            quality_score: unit.quality_score,
+            quality_report: unit.quality_report,
             levels: level_dtos,
         });
     }
@@ -349,7 +470,12 @@ pub async fn get_topic(
         accent_color: topic.accent_color,
         learning_goal: topic.learning_goal,
         activity_mode: topic.activity_mode,
+        biome: topic.biome,
+        age_band: topic.age_band,
+        source_type: topic.source_type,
         generation_status: topic.generation_status,
+        quality_score: topic.quality_score,
+        quality_report: topic.quality_report,
         share_code: topic.share_code,
         share_link_enabled: topic.share_link_enabled,
         is_public: topic.is_public,
@@ -358,6 +484,9 @@ pub async fn get_topic(
         enrollment_xp: topic.enrollment_xp,
         enrollment_score: topic.enrollment_score,
         levels_completed: topic.levels_completed,
+        island_wood: topic.island_wood,
+        island_stone: topic.island_stone,
+        island_shields: topic.island_shields,
         due_mistakes_count: due_mistakes.0,
         documents,
         units: unit_dtos,
@@ -370,7 +499,53 @@ pub async fn get_topic_json(
     Path(topic_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
     let detail = get_topic(State(state), auth, Path(topic_id)).await?.0;
-    Ok(Json(serde_json::to_value(detail).unwrap_or_else(|_| json!({}))))
+    let portable = PortableTopicJson {
+        schema_version: 2,
+        title: detail.title,
+        description: detail.description,
+        difficulty: detail.difficulty,
+        icon_emoji: detail.icon_emoji,
+        accent_color: detail.accent_color,
+        biome: detail.biome,
+        learning_goal: detail.learning_goal,
+        activity_mode: detail.activity_mode,
+        tags: detail.tags,
+        units: detail
+            .units
+            .into_iter()
+            .map(|u| PortableUnitJson {
+                order_index: u.order_index,
+                title: u.title,
+                description: u.description,
+                color_theme: u.color_theme,
+                building_type: u.building_type,
+                learning_objectives: serde_json::from_value(u.learning_objectives)
+                    .unwrap_or_default(),
+                levels: u
+                    .levels
+                    .into_iter()
+                    .map(|l| {
+                        let parsed = l
+                            .content_json
+                            .and_then(|v| serde_json::from_value::<LevelContentJson>(v).ok());
+                        PortableLevelJson {
+                            order_index: l.order_index,
+                            title: l.title,
+                            subtitle: l.subtitle,
+                            level_type: l.level_type,
+                            difficulty: l.difficulty,
+                            xp_reward: l.xp_reward,
+                            image_url: l.image_url,
+                            content_json: parsed,
+                            concept_cards: vec![],
+                            exercises: vec![],
+                        }
+                    })
+                    .collect(),
+            })
+            .collect(),
+    };
+    Ok(Json(serde_json::to_value(portable).unwrap_or_else(|_| json!({}))))
 }
 
 pub async fn delete_topic(
@@ -430,6 +605,11 @@ pub async fn retry_unit(
         return Err(AppError::Forbidden("Not enrolled in this topic".to_string()));
     }
 
+    state
+        .ai_rate_limiter
+        .check_and_record(auth.id, auth.is_admin, AiActionKind::TopicGeneration)
+        .await?;
+
     retry_unit_generation(&state, topic_id, unit_id).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -450,6 +630,11 @@ pub async fn generate_level_image(
     if enrolled.is_none() {
         return Err(AppError::Forbidden("Not enrolled in this topic".to_string()));
     }
+
+    state
+        .ai_rate_limiter
+        .check_and_record(auth.id, auth.is_admin, AiActionKind::ImageGeneration)
+        .await?;
 
     let lvl: LevelRow =
         sqlx::query_as("SELECT * FROM levels WHERE id = $1 AND topic_id = $2")
@@ -565,6 +750,11 @@ pub async fn suggest_topic_edit(
             "Only the topic owner can improve this topic".to_string(),
         ));
     }
+
+    state
+        .ai_rate_limiter
+        .check_and_record(auth.id, auth.is_admin, AiActionKind::TopicImprovement)
+        .await?;
 
     let res = suggest_topic_improvement(&state, &topic, &req).await?;
     Ok(Json(res))

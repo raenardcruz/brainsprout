@@ -28,6 +28,7 @@ const props = withDefaults(
   defineProps<{
     topicId: string;
     topicTitle?: string;
+    unitId?: string | null;
     unitTitle?: string | null;
     levelId?: string | null;
     levelTitle?: string | null;
@@ -36,6 +37,7 @@ const props = withDefaults(
   }>(),
   {
     topicTitle: '',
+    unitId: null,
     unitTitle: null,
     levelId: null,
     levelTitle: null,
@@ -65,6 +67,8 @@ const contextSubtitle = computed(() => {
   const parts: string[] = [];
   if (props.levelTitle) {
     parts.push(props.levelTitle);
+  } else if (props.unitTitle) {
+    parts.push(props.unitTitle);
   } else if (props.topicTitle) {
     parts.push(props.topicTitle);
   }
@@ -83,7 +87,7 @@ const welcomeMessages = computed(() =>
 );
 
 watch(
-  [() => props.topicId, () => props.levelId],
+  [() => props.topicId, () => props.unitId, () => props.levelId],
   () => {
     turns.value = [];
     errorMsg.value = '';
@@ -163,6 +167,7 @@ async function submitQuestion(questionText: string, userAction?: A2uiUserAction)
       method: 'POST',
       body: JSON.stringify({
         level_id: props.levelId || null,
+        unit_id: props.unitId || null,
         step_kind: props.stepContext?.kind || 'topic',
         step_id: props.stepContext?.id || null,
         step_index: props.stepContext?.index ?? null,

@@ -57,6 +57,7 @@ pub async fn list_public_library(
         accent_color: String,
         learning_goal: String,
         activity_mode: String,
+        biome: String,
         document_count: i64,
         generation_status: String,
         total_units: i64,
@@ -83,6 +84,7 @@ pub async fn list_public_library(
             t.accent_color,
             t.learning_goal,
             t.activity_mode,
+            t.biome,
             (SELECT COUNT(*) FROM topic_documents d WHERE d.topic_id = t.id) AS document_count,
             t.generation_status,
             (SELECT COUNT(*) FROM units u WHERE u.topic_id = t.id) AS total_units,
@@ -159,6 +161,7 @@ pub async fn list_public_library(
             accent_color: r.accent_color,
             learning_goal: r.learning_goal,
             activity_mode: r.activity_mode,
+            biome: r.biome,
             document_count: r.document_count,
             generation_status: r.generation_status,
             total_units: r.total_units,
@@ -183,13 +186,13 @@ pub async fn enroll_public_topic(
     auth: AuthUser,
     Path(topic_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
-    let topic: Option<(Uuid, bool)> =
-        sqlx::query_as("SELECT id, is_public FROM topics WHERE id = $1")
+    let topic: Option<(Uuid, bool, String)> =
+        sqlx::query_as("SELECT id, is_public, biome FROM topics WHERE id = $1")
             .bind(topic_id)
             .fetch_optional(&state.pool)
             .await?;
 
-    let (_, is_public) =
+    let (_, is_public, biome) =
         topic.ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
 
     if !is_public {
@@ -198,6 +201,7 @@ pub async fn enroll_public_topic(
         ));
     }
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO topic_enrollments (id, user_id, topic_id, role)
@@ -208,8 +212,12 @@ pub async fn enroll_public_topic(
     .bind(Uuid::new_v4())
     .bind(auth.id)
     .bind(topic_id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    crate::services::island_layout::ensure_user_island_initialized(&mut tx, auth.id, topic_id, &biome)
+        .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true, "topic_id": topic_id })))
 }

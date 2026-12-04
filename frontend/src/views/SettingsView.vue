@@ -18,12 +18,24 @@ import {
   RefreshCw,
   ShieldCheck,
   Clock,
+  Music,
+  Box,
+  Upload,
 } from 'lucide-vue-next';
+import AssetPreview3D from '../components/island/AssetPreview3D.vue';
 import { useSettingsStore } from '../stores/settings';
 import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
-import { apiRequest } from '../api/client';
-import type { AdminUserSummary, AiModel, DiscoveredModel, UserProfile } from '../types';
+import { apiRequest, apiUpload } from '../api/client';
+import type {
+  AdminUserSummary,
+  AiModel,
+  Custom3dModelDto,
+  DiscoveredModel,
+  LearnerAgeBand,
+  PracticeMode,
+  UserProfile,
+} from '../types';
 
 const settingsStore = useSettingsStore();
 const auth = useAuthStore();
@@ -51,6 +63,9 @@ const r2PublicBaseUrl = ref('');
 // Personal Preferences
 const displayName = ref('');
 const dailyXpGoal = ref(50);
+const learnerAgeBand = ref<LearnerAgeBand>('general');
+const practiceMode = ref<PracticeMode>('cozy');
+const weeklyStreakGoal = ref(4);
 
 // Model Manager
 const newModelId = ref('');
@@ -140,6 +155,9 @@ function hydrateForm() {
   if (auth.user) {
     displayName.value = auth.user.display_name;
     dailyXpGoal.value = auth.user.daily_xp_goal;
+    learnerAgeBand.value = auth.user.learner_age_band || 'general';
+    practiceMode.value = auth.user.practice_mode || 'cozy';
+    weeklyStreakGoal.value = auth.user.weekly_streak_goal || 4;
   }
 }
 
@@ -149,9 +167,102 @@ onMounted(async () => {
   await Promise.all([
     settingsStore.fetchAll(),
     isAdmin.value ? fetchAdminUsers() : Promise.resolve(),
+    isAdmin.value ? fetchAdminModels() : Promise.resolve(),
   ]);
   hydrateForm();
 });
+
+// Admin 3D Models Manager
+const custom3dModels = ref<Custom3dModelDto[]>([]);
+const loading3dModels = ref(false);
+const uploading3dModel = ref(false);
+const model3dFile = ref<File | null>(null);
+const model3dForm = ref({
+  name: '',
+  description: '',
+  wood_cost: 25,
+  stone_cost: 10,
+  scale: 1.0,
+  y_offset: 0.0,
+});
+const editing3dId = ref<string | null>(null);
+const edit3dForm = ref({ name: '', wood_cost: 25, stone_cost: 10 });
+
+async function fetchAdminModels() {
+  if (!isAdmin.value) return;
+  loading3dModels.value = true;
+  try {
+    custom3dModels.value = await apiRequest<Custom3dModelDto[]>('/admin/models-3d');
+  } finally {
+    loading3dModels.value = false;
+  }
+}
+
+function onPick3dFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  model3dFile.value = input.files?.[0] ?? null;
+  if (model3dFile.value && !model3dForm.value.name.trim()) {
+    model3dForm.value.name = model3dFile.value.name.replace(/\.(glb|gltf)$/i, '');
+  }
+}
+
+async function handleUpload3dModel() {
+  if (!model3dFile.value || !model3dForm.value.name.trim() || uploading3dModel.value) return;
+  uploading3dModel.value = true;
+  statusMsg.value = null;
+  try {
+    const fd = new FormData();
+    fd.append('name', model3dForm.value.name.trim());
+    fd.append('description', model3dForm.value.description.trim());
+    fd.append('wood_cost', String(model3dForm.value.wood_cost));
+    fd.append('stone_cost', String(model3dForm.value.stone_cost));
+    fd.append('scale', String(model3dForm.value.scale));
+    fd.append('y_offset', String(model3dForm.value.y_offset));
+    fd.append('file', model3dFile.value);
+
+    const created = await apiUpload<Custom3dModelDto>('/admin/models-3d', fd);
+    custom3dModels.value = [created, ...custom3dModels.value];
+    model3dFile.value = null;
+    model3dForm.value = { name: '', description: '', wood_cost: 25, stone_cost: 10, scale: 1.0, y_offset: 0.0 };
+    audio.sfx.playUnitReady();
+    statusMsg.value = { type: 'ok', text: `Uploaded 3D landmark model "${created.name}"!` };
+  } catch (err) {
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : '3D model upload failed' };
+  } finally {
+    uploading3dModel.value = false;
+  }
+}
+
+function startEdit3dModel(m: Custom3dModelDto) {
+  editing3dId.value = m.id;
+  edit3dForm.value = { name: m.name, wood_cost: m.wood_cost, stone_cost: m.stone_cost };
+}
+
+async function saveEdit3dModel(id: string) {
+  try {
+    const updated = await apiRequest<Custom3dModelDto>(`/admin/models-3d/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(edit3dForm.value),
+    });
+    const idx = custom3dModels.value.findIndex((x) => x.id === id);
+    if (idx !== -1) custom3dModels.value[idx] = updated;
+    editing3dId.value = null;
+    audio.sfx.playSelect();
+  } catch (err) {
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : 'Could not update model' };
+  }
+}
+
+async function delete3dModel(id: string) {
+  if (!window.confirm('Delete this custom 3D model?')) return;
+  try {
+    await apiRequest(`/admin/models-3d/${id}`, { method: 'DELETE' });
+    custom3dModels.value = custom3dModels.value.filter((x) => x.id !== id);
+    audio.sfx.playClick();
+  } catch (err) {
+    statusMsg.value = { type: 'err', text: err instanceof Error ? err.message : 'Could not delete 3D model' };
+  }
+}
 
 async function saveAiAndStorageSettings() {
   savingAi.value = true;
@@ -293,12 +404,22 @@ async function savePersonalPrefs() {
     body: JSON.stringify({
       display_name: displayName.value.trim(),
       daily_xp_goal: dailyXpGoal.value,
+      learner_age_band: learnerAgeBand.value,
+      practice_mode: practiceMode.value,
+      weekly_streak_goal: weeklyStreakGoal.value,
       sound_enabled: audio.enabled,
       sound_volume: audio.volume,
+      bgm_enabled: audio.bgmEnabled,
+      bgm_volume: audio.bgmVolume,
     }),
   });
   auth.user = updated;
-  audio.syncFromUser(updated.sound_enabled, updated.sound_volume);
+  audio.syncFromUser(
+    updated.sound_enabled,
+    updated.sound_volume,
+    updated.bgm_enabled,
+    updated.bgm_volume,
+  );
   audio.sfx.playCorrect(1);
   statusMsg.value = { type: 'ok', text: 'Personal preferences saved!' };
 }
@@ -355,6 +476,75 @@ async function savePersonalPrefs() {
             <option :value="200">Insane (200 XP / day)</option>
           </select>
         </div>
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+            Learner Age & Reading Level
+          </label>
+          <select
+            v-model="learnerAgeBand"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm bg-white outline-none focus:border-[#10B981]"
+          >
+            <option value="ages_6_8">Ages 6–8 (Grades 1–3 · Short & Concrete)</option>
+            <option value="ages_9_11">Ages 9–11 (Grades 4–6 · Clear & Guided)</option>
+            <option value="ages_12_14">Ages 12–14 (Grades 7–9 · Curious & Applied)</option>
+            <option value="general">General (High School & Adult)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold uppercase text-gray-500 mb-1">
+            Weekly Consistency Goal
+          </label>
+          <select
+            v-model.number="weeklyStreakGoal"
+            class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E2E8F0] font-bold text-sm bg-white outline-none focus:border-[#10B981]"
+          >
+            <option :value="2">Gentle (2 days / week)</option>
+            <option :value="3">Balanced (3 days / week)</option>
+            <option :value="4">Steady (4 days / week)</option>
+            <option :value="5">School Week (5 days / week)</option>
+            <option :value="7">Daily Explorer (7 days / week)</option>
+          </select>
+          <p v-if="auth.user" class="text-[11px] font-bold text-sky-700 mt-1">
+            This week: {{ auth.user.weekly_active_days }}/{{ weeklyStreakGoal }} days · ❄️ {{ auth.user.streak_freezes_remaining }} Auto-Freeze available
+          </p>
+        </div>
+      </div>
+
+      <!-- Practice Mode Selector -->
+      <div class="space-y-2">
+        <label class="block text-xs font-extrabold uppercase text-gray-500">Practice Mode</label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            @click="practiceMode = 'cozy'; audio.sfx.playSelect()"
+            class="p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer"
+            :class="
+              practiceMode === 'cozy'
+                ? 'border-[#10B981] bg-emerald-50/70'
+                : 'border-[#E2E8F0] bg-white hover:bg-gray-50'
+            "
+          >
+            <div class="font-extrabold text-sm text-[#065F46]">🌱 Cozy Mode (Recommended for Kids)</div>
+            <div class="text-xs font-semibold text-gray-600 mt-0.5">
+              Unlimited gentle retries, helpful hints on retry, and no heart lockouts.
+            </div>
+          </button>
+          <button
+            type="button"
+            @click="practiceMode = 'challenge'; audio.sfx.playSelect()"
+            class="p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer"
+            :class="
+              practiceMode === 'challenge'
+                ? 'border-rose-400 bg-rose-50/70'
+                : 'border-[#E2E8F0] bg-white hover:bg-gray-50'
+            "
+          >
+            <div class="font-extrabold text-sm text-rose-800">❤️ Challenge Mode</div>
+            <div class="text-xs font-semibold text-gray-600 mt-0.5">
+              5 hearts per level for high-stakes mastery practice.
+            </div>
+          </button>
+        </div>
       </div>
 
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-gray-50 border border-gray-200">
@@ -386,6 +576,36 @@ async function savePersonalPrefs() {
           >
             Test SFX
           </button>
+        </div>
+      </div>
+
+      <!-- Island Background Music -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-sky-50/70 border border-sky-200">
+        <div class="flex items-center gap-3">
+          <button
+            type="button"
+            @click="audio.toggleBgm()"
+            class="px-4 py-2 rounded-xl font-extrabold text-xs cursor-pointer inline-flex items-center gap-1.5"
+            :class="audio.bgmEnabled ? 'bg-[#0EA5E9] text-white' : 'bg-gray-200 text-gray-600'"
+          >
+            <Music class="w-3.5 h-3.5" />
+            {{ audio.bgmEnabled ? 'BGM ON' : 'BGM MUTED' }}
+          </button>
+          <span class="text-sm font-bold text-gray-700">3D Island Background Music</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            :value="audio.bgmVolume"
+            @input="(e) => audio.updateBgmSettings(audio.bgmEnabled, Number((e.target as HTMLInputElement).value), false)"
+            class="accent-[#0EA5E9] w-32 flex-1 sm:flex-initial"
+          />
+          <span class="text-xs font-extrabold text-sky-700 w-10 text-right">
+            {{ Math.round(audio.bgmVolume * 100) }}%
+          </span>
         </div>
       </div>
 
@@ -869,6 +1089,127 @@ async function savePersonalPrefs() {
                 <Trash2 class="w-4 h-4" />
               </button>
             </template>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Admin 3D Landmark Models (.glb/.gltf) -->
+    <section v-if="isAdmin" class="card-chunky p-6 space-y-5">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 font-display text-xl font-bold">
+            <Box class="w-5 h-5 text-[#10B981]" />
+            3D Archipelago Landmark Models (.glb / .gltf)
+          </div>
+          <p class="text-xs font-semibold text-gray-500 mt-0.5">
+            Upload custom 3D `.glb` or `.gltf` landmarks that learners can build on their islands using Wood & Stone.
+          </p>
+        </div>
+      </div>
+
+      <form @submit.prevent="handleUpload3dModel" class="p-4 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <input
+            v-model="model3dForm.name"
+            type="text"
+            placeholder="Model Name (e.g. Crystal Pagoda) *"
+            required
+            class="px-3 py-2 rounded-xl border-2 border-white bg-white font-bold text-xs outline-none focus:border-[#10B981]"
+          />
+          <input
+            v-model="model3dForm.description"
+            type="text"
+            placeholder="Short description"
+            class="px-3 py-2 rounded-xl border-2 border-white bg-white font-semibold text-xs outline-none focus:border-[#10B981]"
+          />
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <label class="block text-[10px] font-extrabold uppercase text-gray-500 mb-1">Wood Cost</label>
+            <input v-model.number="model3dForm.wood_cost" type="number" min="0" class="w-full px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-extrabold uppercase text-gray-500 mb-1">Stone Cost</label>
+            <input v-model.number="model3dForm.stone_cost" type="number" min="0" class="w-full px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-extrabold uppercase text-gray-500 mb-1">Scale</label>
+            <input v-model.number="model3dForm.scale" type="number" step="0.1" min="0.1" class="w-full px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-extrabold uppercase text-gray-500 mb-1">Y Offset</label>
+            <input v-model.number="model3dForm.y_offset" type="number" step="0.1" class="w-full px-3 py-1.5 rounded-xl border border-[#E2E8F0] bg-white text-xs font-bold" />
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <label class="btn-3d btn-white px-3.5 py-2 text-xs cursor-pointer">
+            <Upload class="w-3.5 h-3.5" />
+            {{ model3dFile ? model3dFile.name : 'Choose .glb / .gltf File (≤ 20 MB)' }}
+            <input type="file" accept=".glb,.gltf" @change="onPick3dFile" class="hidden" />
+          </label>
+          <button
+            type="submit"
+            :disabled="!model3dFile || !model3dForm.name.trim() || uploading3dModel"
+            class="btn-3d btn-green px-5 py-2 text-xs"
+          >
+            {{ uploading3dModel ? 'Uploading...' : 'Upload 3D Model' }}
+          </button>
+        </div>
+      </form>
+
+      <div v-if="loading3dModels" class="text-xs font-bold text-gray-400">Loading 3D models...</div>
+      <div v-else-if="custom3dModels.length === 0" class="text-xs font-bold text-gray-400">
+        No custom 3D models uploaded yet. Built-in cottages, lighthouses, and scenery are ready to use!
+      </div>
+      <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div
+          v-for="m in custom3dModels"
+          :key="m.id"
+          class="p-3.5 rounded-2xl border-2 border-[#E2E8F0] space-y-3 bg-white"
+        >
+          <AssetPreview3D
+            building-type="gazebo"
+            :custom-model-url="m.model_url"
+            :custom-model-scale="m.scale"
+            :custom-model-y-offset="m.y_offset"
+            biome="meadow"
+            :title="m.name"
+          />
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 flex-1 space-y-1">
+              <div v-if="editing3dId === m.id" class="space-y-1.5">
+                <input v-model="edit3dForm.name" class="w-full px-2 py-1 rounded border text-xs font-bold" />
+                <div class="flex gap-2">
+                  <input v-model.number="edit3dForm.wood_cost" type="number" class="w-20 px-2 py-1 rounded border text-xs font-bold" />
+                  <input v-model.number="edit3dForm.stone_cost" type="number" class="w-20 px-2 py-1 rounded border text-xs font-bold" />
+                </div>
+              </div>
+              <template v-else>
+                <div class="font-display font-bold text-sm text-[#1E293B] truncate">{{ m.name }}</div>
+                <div class="text-xs font-bold text-gray-500">
+                  🪵 {{ m.wood_cost }} · 🪨 {{ m.stone_cost }}
+                </div>
+              </template>
+            </div>
+            <div class="flex items-center gap-1">
+              <template v-if="editing3dId === m.id">
+                <button @click="saveEdit3dModel(m.id)" class="p-1.5 rounded-xl bg-green-50 text-[#059669] cursor-pointer">
+                  <Check class="w-4 h-4" />
+                </button>
+                <button @click="editing3dId = null" class="p-1.5 rounded-xl bg-gray-100 text-gray-500 cursor-pointer">
+                  <X class="w-4 h-4" />
+                </button>
+              </template>
+              <template v-else>
+                <button @click="startEdit3dModel(m)" class="p-1.5 rounded-xl hover:bg-gray-100 text-gray-400 cursor-pointer">
+                  <Pencil class="w-4 h-4" />
+                </button>
+                <button @click="delete3dModel(m.id)" class="p-1.5 rounded-xl hover:bg-rose-50 text-gray-400 hover:text-rose-600 cursor-pointer">
+                  <Trash2 class="w-4 h-4" />
+                </button>
+              </template>
+            </div>
           </div>
         </div>
       </div>

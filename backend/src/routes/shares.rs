@@ -264,6 +264,20 @@ pub async fn accept_direct_share(
     .execute(&mut *tx)
     .await?;
 
+    let topic_biome: String = sqlx::query_scalar("SELECT biome FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or_else(|| "meadow".to_string());
+
+    crate::services::island_layout::ensure_user_island_initialized(
+        &mut tx,
+        auth.id,
+        topic_id,
+        &topic_biome,
+    )
+    .await?;
+
     tx.commit().await?;
 
     Ok(Json(json!({ "ok": true, "topic_id": topic_id })))
@@ -344,13 +358,13 @@ pub async fn enroll_via_share_code(
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let clean_code = code.trim().to_uppercase();
-    let topic: Option<(Uuid, bool)> =
-        sqlx::query_as("SELECT id, share_link_enabled FROM topics WHERE share_code = $1")
+    let topic: Option<(Uuid, bool, String)> =
+        sqlx::query_as("SELECT id, share_link_enabled, biome FROM topics WHERE share_code = $1")
             .bind(&clean_code)
             .fetch_optional(&state.pool)
             .await?;
 
-    let (topic_id, enabled) =
+    let (topic_id, enabled, biome) =
         topic.ok_or_else(|| AppError::NotFound("Invalid share code".to_string()))?;
     if !enabled {
         return Err(AppError::Forbidden(
@@ -358,6 +372,7 @@ pub async fn enroll_via_share_code(
         ));
     }
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         r#"
         INSERT INTO topic_enrollments (id, user_id, topic_id, role)
@@ -368,8 +383,12 @@ pub async fn enroll_via_share_code(
     .bind(Uuid::new_v4())
     .bind(auth.id)
     .bind(topic_id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+
+    crate::services::island_layout::ensure_user_island_initialized(&mut tx, auth.id, topic_id, &biome)
+        .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({ "ok": true, "topic_id": topic_id })))
 }

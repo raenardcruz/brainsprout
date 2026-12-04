@@ -1,18 +1,9 @@
-mod config;
-mod crypto;
-mod error;
-mod middleware;
-mod models;
-mod routes;
-mod services;
-mod state;
-
 use std::net::SocketAddr;
 
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, State},
-    http::{header, HeaderValue, Method, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::Response,
     routing::{delete, get, patch, post, put},
     Router,
@@ -26,11 +17,12 @@ use tower_http::{
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use uuid::Uuid;
 
-use crate::{
+use brainsprout_backend::{
     config::AppConfig,
     crypto::hash_password,
     error::AppError,
-    services::{generator::recover_interrupted_jobs, storage::get_r2_object},
+    routes,
+    services::{generator::recover_interrupted_jobs, storage::get_r2_object_range},
     state::AppState,
 };
 
@@ -49,6 +41,12 @@ async fn main() {
     tokio::fs::create_dir_all(&config.images_dir)
         .await
         .expect("Failed to create IMAGES_DIR");
+    tokio::fs::create_dir_all(std::path::PathBuf::from(&config.storage_dir).join("media"))
+        .await
+        .expect("Failed to create STORAGE_DIR/media");
+    tokio::fs::create_dir_all(std::path::PathBuf::from(&config.storage_dir).join("models"))
+        .await
+        .expect("Failed to create STORAGE_DIR/models");
 
     let pool = PgPoolOptions::new()
         .max_connections(15)
@@ -140,7 +138,7 @@ async fn main() {
             "/api/admin/users/{id}/approval",
             patch(routes::users::update_user_approval),
         )
-        // Topics & Background Generation
+        // Topics & Background Generation + Manual Visual Studio
         .route(
             "/api/topics",
             get(routes::topics::list_topics)
@@ -148,10 +146,133 @@ async fn main() {
                 .layer(DefaultBodyLimit::max(20 * 1024 * 1024)),
         )
         .route(
+            "/api/topics/jobs",
+            post(routes::topics::create_topic_job)
+                .layer(DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
+        .route(
+            "/api/topics/jobs/{job_id}",
+            get(routes::topics::get_topic_job),
+        )
+        .route(
+            "/api/topics/manual",
+            post(routes::studio::create_manual_topic),
+        )
+        .route(
+            "/api/topics/import-json",
+            post(routes::studio::import_topic_json)
+                .layer(DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
+        .route(
             "/api/topics/{id}",
-            get(routes::topics::get_topic).delete(routes::topics::delete_topic),
+            get(routes::topics::get_topic)
+                .patch(routes::studio::update_topic_metadata)
+                .delete(routes::topics::delete_topic),
         )
         .route("/api/topics/{id}/json", get(routes::topics::get_topic_json))
+        .route(
+            "/api/topics/{id}/units",
+            post(routes::studio::create_unit),
+        )
+        .route(
+            "/api/topics/{id}/units/reorder",
+            post(routes::studio::reorder_units),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}",
+            patch(routes::studio::update_unit).delete(routes::studio::delete_unit),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}/levels",
+            post(routes::studio::create_level),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}/levels/reorder",
+            post(routes::studio::reorder_levels),
+        )
+        .route(
+            "/api/topics/{id}/levels/{level_id}",
+            put(routes::studio::update_level).delete(routes::studio::delete_level),
+        )
+        // Media Upload & Streaming
+        .route(
+            "/api/media",
+            get(routes::media::list_my_media),
+        )
+        .route(
+            "/api/media/upload",
+            post(routes::media::upload_media)
+                .layer(DefaultBodyLimit::max(110 * 1024 * 1024)),
+        )
+        .route(
+            "/api/media/{id}",
+            delete(routes::media::delete_media),
+        )
+        // 3D Archipelago, Islands, Fog of Forgetting, Decor & Custom Models
+        .route(
+            "/api/archipelago/state",
+            get(routes::islands::get_archipelago_state),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}/upgrade",
+            post(routes::islands::upgrade_unit_building),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}/position",
+            patch(routes::islands::update_unit_position),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}/review",
+            get(routes::islands::get_unit_review),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}/review/submit",
+            post(routes::islands::submit_unit_review),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}/clear-fog-shield",
+            post(routes::islands::clear_fog_with_shield),
+        )
+        .route(
+            "/api/topics/{id}/units/{unit_id}/simulate-fog",
+            post(routes::islands::simulate_fog),
+        )
+        .route(
+            "/api/topics/{id}/structures",
+            post(routes::islands::create_island_structure),
+        )
+        .route(
+            "/api/structures/{structure_id}/position",
+            patch(routes::islands::update_structure_position),
+        )
+        .route(
+            "/api/structures/{structure_id}",
+            delete(routes::islands::delete_island_structure),
+        )
+        .route(
+            "/api/topics/{id}/decor",
+            post(routes::islands::add_island_decor),
+        )
+        .route(
+            "/api/decor/{decor_id}",
+            patch(routes::islands::update_island_decor)
+                .delete(routes::islands::delete_island_decor),
+        )
+        .route(
+            "/api/structures/catalog",
+            get(routes::islands::get_structure_catalog),
+        )
+        .route(
+            "/api/admin/models-3d",
+            get(routes::islands::list_custom_3d_models)
+                .post(routes::islands::upload_custom_3d_model)
+                .layer(DefaultBodyLimit::max(25 * 1024 * 1024)),
+        )
+        .route(
+            "/api/admin/models-3d/{model_id}",
+            put(routes::islands::update_custom_3d_model)
+                .delete(routes::islands::delete_custom_3d_model),
+        )
         .route(
             "/api/topics/{id}/units/{unit_id}/retry",
             post(routes::topics::retry_unit),
@@ -207,6 +328,10 @@ async fn main() {
             "/api/me/refill-hearts",
             post(routes::gameplay::refill_hearts),
         )
+        .route(
+            "/api/insights/copilot",
+            get(routes::gameplay::get_copilot_insights),
+        )
         // Sharing
         .route(
             "/api/topics/{id}/shares",
@@ -230,8 +355,10 @@ async fn main() {
             "/api/share/{code}/enroll",
             post(routes::shares::enroll_via_share_code),
         )
-        // Cached Level Images (Local Disk + Private R2 Proxy)
+        // Cached Level Images, Uploaded Media (with Range streaming), Models & Private R2 Proxy
         .nest_service("/api/assets/levels", ServeDir::new(images_dir))
+        .route("/api/assets/media/{*path}", get(routes::media::serve_local_media))
+        .route("/api/assets/models/{file_name}", get(routes::islands::serve_local_model))
         .route("/api/assets/r2/{*key}", get(proxy_r2_asset))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
@@ -248,14 +375,20 @@ async fn main() {
 async fn proxy_r2_asset(
     State(state): State<AppState>,
     Path(key): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Response<Body>, AppError> {
-    let (bytes, content_type) = get_r2_object(&state, &key).await?;
-    Ok(Response::builder()
-        .status(StatusCode::OK)
+    let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let (status_code, bytes, content_type, content_range) =
+        get_r2_object_range(&state, &key, range_hdr).await?;
+    let mut builder = Response::builder()
+        .status(StatusCode::from_u16(status_code).unwrap_or(StatusCode::OK))
         .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .body(Body::from(bytes))
-        .unwrap())
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable");
+    if let Some(cr) = content_range {
+        builder = builder.header(header::CONTENT_RANGE, cr);
+    }
+    Ok(builder.body(Body::from(bytes)).unwrap())
 }
 
 async fn seed_initial_admin(pool: &sqlx::PgPool, config: &AppConfig) -> Result<(), AppError> {

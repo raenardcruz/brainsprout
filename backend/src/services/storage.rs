@@ -35,6 +35,28 @@ pub fn ext_to_mime(key: &str) -> &'static str {
         "image/png"
     } else if lower.ends_with(".webp") {
         "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".wav") {
+        "audio/wav"
+    } else if lower.ends_with(".ogg") {
+        "audio/ogg"
+    } else if lower.ends_with(".m4a") {
+        "audio/mp4"
+    } else if lower.ends_with(".mp4") {
+        "video/mp4"
+    } else if lower.ends_with(".webm") {
+        "video/webm"
+    } else if lower.ends_with(".mov") {
+        "video/quicktime"
+    } else if lower.ends_with(".glb") {
+        "model/gltf-binary"
+    } else if lower.ends_with(".gltf") {
+        "model/gltf+json"
     } else {
         "image/jpeg"
     }
@@ -165,12 +187,12 @@ pub fn build_r2_public_or_proxy_url(public_base_url: Option<&str>, object_key: &
     }
 }
 
-/// Extracts the canonical R2 object key (`levels/...`) from stored DB references:
+/// Extracts the canonical R2 object key (`levels/...`, `media/...`, `models/...`) from stored DB references:
 /// - `r2:levels/123.png` (new canonical format)
 /// - `/api/assets/r2/levels/123.png` (legacy proxy URL)
 /// - `https://old.r2.dev/levels/123.png` (legacy full R2 public URL)
 ///
-/// Returns `None` for local disk URLs (`/api/assets/levels/123.png`).
+/// Returns `None` for local disk URLs (`/api/assets/levels/123.png`, `/api/assets/media/...`).
 pub fn extract_r2_object_key(stored_ref: &str) -> Option<&str> {
     if let Some(key) = stored_ref.strip_prefix("r2:") {
         return Some(key.trim_start_matches('/'));
@@ -179,8 +201,10 @@ pub fn extract_r2_object_key(stored_ref: &str) -> Option<&str> {
         return Some(key.trim_start_matches('/'));
     }
     if stored_ref.starts_with("http://") || stored_ref.starts_with("https://") {
-        if let Some(idx) = stored_ref.find("/levels/") {
-            return Some(&stored_ref[idx + 1..]);
+        for prefix in ["/levels/", "/media/", "/models/"] {
+            if let Some(idx) = stored_ref.find(prefix) {
+                return Some(&stored_ref[idx + 1..]);
+            }
         }
     }
     None
@@ -307,6 +331,156 @@ pub async fn save_level_image(
     Ok(format!("/api/assets/levels/{filename}"))
 }
 
+/// Generic asset upload helper for `media/image`, `media/audio`, `media/video`, and `models`.
+/// Uses R2 when configured (`image_storage_provider == "r2"`), otherwise stores under `config.storage_dir`.
+pub async fn save_stored_asset(
+    state: &AppState,
+    folder: &str,
+    filename: &str,
+    bytes: &[u8],
+    mime_type: &str,
+) -> Result<String, AppError> {
+    let settings: AppSettingsRow = sqlx::query_as("SELECT * FROM app_settings WHERE id = 1")
+        .fetch_one(&state.pool)
+        .await?;
+
+    let clean_folder = folder.trim_matches('/');
+    let clean_filename = filename.trim_matches('/');
+    let object_key = format!("{clean_folder}/{clean_filename}");
+
+    if settings.image_storage_provider == "r2" {
+        if let Some(creds) = resolve_r2_credentials(&settings, &state.config.app_encryption_key)? {
+            let host = format!("{}.r2.cloudflarestorage.com", creds.account_id);
+            let canonical_uri = format!("/{}/{}", creds.bucket_name, object_key);
+            let signed = sign_r2_request(
+                "PUT",
+                &host,
+                &canonical_uri,
+                "",
+                bytes,
+                Some(mime_type),
+                &creds.access_key_id,
+                &creds.secret_access_key,
+                Utc::now(),
+            );
+
+            let url = format!("https://{host}{canonical_uri}");
+            let resp = state
+                .http
+                .put(&url)
+                .header(HOST, &host)
+                .header(CONTENT_TYPE, mime_type)
+                .header("Cache-Control", "public, max-age=31536000, immutable")
+                .header("x-amz-date", &signed.amz_date)
+                .header("x-amz-content-sha256", &signed.payload_sha256)
+                .header(AUTHORIZATION, &signed.authorization)
+                .body(bytes.to_vec())
+                .send()
+                .await
+                .map_err(|e| AppError::ExternalApi(format!("R2 upload error: {e}")))?;
+
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let err_body = resp.text().await.unwrap_or_default();
+                return Err(AppError::ExternalApi(format!(
+                    "R2 upload failed ({status}): {}",
+                    err_body.chars().take(240).collect::<String>()
+                )));
+            }
+
+            return Ok(format!("r2:{object_key}"));
+        }
+        tracing::warn!("R2 selected as provider, but credentials are incomplete; falling back to local disk");
+    }
+
+    let dir = PathBuf::from(&state.config.storage_dir).join(clean_folder);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to create storage dir: {e}")))?;
+    let path = dir.join(clean_filename);
+    tokio::fs::write(&path, bytes)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to write stored asset: {e}")))?;
+
+    Ok(format!("/api/assets/{object_key}"))
+}
+
+pub async fn get_r2_object_range(
+    state: &AppState,
+    object_key: &str,
+    range_header: Option<&str>,
+) -> Result<(u16, Vec<u8>, String, Option<String>), AppError> {
+    let settings: AppSettingsRow = sqlx::query_as("SELECT * FROM app_settings WHERE id = 1")
+        .fetch_one(&state.pool)
+        .await?;
+    let creds = resolve_r2_credentials(&settings, &state.config.app_encryption_key)?
+        .ok_or_else(|| AppError::NotFound("Cloudflare R2 is not configured".to_string()))?;
+
+    let clean_key = object_key.trim_start_matches('/');
+    let host = format!("{}.r2.cloudflarestorage.com", creds.account_id);
+    let canonical_uri = format!("/{}/{}", creds.bucket_name, clean_key);
+    let signed = sign_r2_request(
+        "GET",
+        &host,
+        &canonical_uri,
+        "",
+        b"",
+        None,
+        &creds.access_key_id,
+        &creds.secret_access_key,
+        Utc::now(),
+    );
+
+    let url = format!("https://{host}{canonical_uri}");
+    let mut req = state
+        .http
+        .get(&url)
+        .header(HOST, &host)
+        .header("x-amz-date", &signed.amz_date)
+        .header("x-amz-content-sha256", &signed.payload_sha256)
+        .header(AUTHORIZATION, &signed.authorization);
+
+    if let Some(r) = range_header {
+        req = req.header("Range", r);
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| AppError::ExternalApi(format!("Failed to fetch R2 asset: {e}")))?;
+
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(AppError::NotFound("Asset not found".to_string()));
+    }
+    if !resp.status().is_success() && resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return Err(AppError::ExternalApi(format!(
+            "R2 asset fetch failed with {}",
+            resp.status()
+        )));
+    }
+
+    let status_code = resp.status().as_u16();
+    let content_range = resp
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let content_type = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_else(|| ext_to_mime(clean_key))
+        .to_string();
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| AppError::ExternalApi(format!("Failed reading R2 asset bytes: {e}")))?
+        .to_vec();
+
+    Ok((status_code, bytes, content_type, content_range))
+}
+
 pub async fn get_r2_object(state: &AppState, object_key: &str) -> Result<(Vec<u8>, String), AppError> {
     let settings: AppSettingsRow = sqlx::query_as("SELECT * FROM app_settings WHERE id = 1")
         .fetch_one(&state.pool)
@@ -370,6 +544,9 @@ pub async fn get_r2_object(state: &AppState, object_key: &str) -> Result<(Vec<u8
 pub async fn delete_stored_image_best_effort(state: &AppState, image_url: &str) {
     if let Some(filename) = image_url.strip_prefix("/api/assets/levels/") {
         let path = PathBuf::from(&state.config.images_dir).join(filename);
+        let _ = tokio::fs::remove_file(path).await;
+    } else if let Some(rel) = image_url.strip_prefix("/api/assets/") {
+        let path = PathBuf::from(&state.config.storage_dir).join(rel);
         let _ = tokio::fs::remove_file(path).await;
     } else if let Some(object_key) = extract_r2_object_key(image_url) {
         if let Ok(settings) =

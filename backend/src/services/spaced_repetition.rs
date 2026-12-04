@@ -18,19 +18,58 @@ pub fn calculate_level_rewards(base_xp: i32, accuracy: f32, max_combo: i32) -> (
     (xp_earned, score_earned, stars)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreakOutcome {
+    pub current_streak: i32,
+    pub longest_streak: i32,
+    pub freezes_remaining: i32,
+    pub freeze_used: bool,
+}
+
+/// Computes daily streak with an automatic Streak Freeze grace day:
+/// - Same day: preserves streak.
+/// - Consecutive day: increments streak.
+/// - Exactly 1 missed day (`gap == 2`) with `freezes_remaining > 0`: spends 1 freeze and preserves/increments streak.
+/// - Longer gap or no freezes left: resets streak to 1.
+pub fn compute_streak_with_grace(
+    current_streak: i32,
+    longest_streak: i32,
+    last_active: Option<NaiveDate>,
+    today: NaiveDate,
+    freezes_remaining: i32,
+) -> StreakOutcome {
+    let freezes = freezes_remaining.max(0);
+    let (new_current, next_freezes, freeze_used) = match last_active {
+        Some(prev) if prev == today => (current_streak.max(1), freezes, false),
+        Some(prev) => {
+            let gap_days = (today - prev).num_days();
+            if gap_days == 1 {
+                (current_streak.max(0) + 1, freezes, false)
+            } else if gap_days == 2 && freezes > 0 {
+                (current_streak.max(0) + 1, freezes - 1, true)
+            } else {
+                (1, freezes, false)
+            }
+        }
+        None => (1, freezes, false),
+    };
+    let new_longest = longest_streak.max(new_current);
+    StreakOutcome {
+        current_streak: new_current,
+        longest_streak: new_longest,
+        freezes_remaining: next_freezes,
+        freeze_used,
+    }
+}
+
 pub fn compute_streak(
     current_streak: i32,
     longest_streak: i32,
     last_active: Option<NaiveDate>,
     today: NaiveDate,
 ) -> (i32, i32) {
-    let new_current = match last_active {
-        Some(prev) if prev == today => current_streak.max(1),
-        Some(prev) if prev.succ_opt() == Some(today) => current_streak + 1,
-        _ => 1,
-    };
-    let new_longest = longest_streak.max(new_current);
-    (new_current, new_longest)
+    let outcome = compute_streak_with_grace(current_streak, longest_streak, last_active, today, 0);
+    (outcome.current_streak, outcome.longest_streak)
 }
 
 pub fn next_sm2_schedule(
@@ -87,6 +126,35 @@ mod tests {
         assert_eq!(compute_streak(3, 3, Some(yesterday), today), (4, 4));
         assert_eq!(compute_streak(4, 10, Some(two_days_ago), today), (1, 10));
         assert_eq!(compute_streak(0, 0, None, today), (1, 1));
+    }
+
+    #[test]
+    fn streak_grace_auto_uses_freeze_on_single_missed_day() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
+        let two_days_ago = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+
+        let outcome = compute_streak_with_grace(5, 5, Some(two_days_ago), today, 1);
+        assert_eq!(outcome.current_streak, 6);
+        assert_eq!(outcome.longest_streak, 6);
+        assert_eq!(outcome.freezes_remaining, 0);
+        assert!(outcome.freeze_used);
+    }
+
+    #[test]
+    fn streak_grace_resets_without_freeze_or_long_gap() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
+        let two_days_ago = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+        let four_days_ago = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+
+        let no_freeze = compute_streak_with_grace(5, 8, Some(two_days_ago), today, 0);
+        assert_eq!(no_freeze.current_streak, 1);
+        assert_eq!(no_freeze.longest_streak, 8);
+        assert!(!no_freeze.freeze_used);
+
+        let long_gap = compute_streak_with_grace(5, 8, Some(four_days_ago), today, 2);
+        assert_eq!(long_gap.current_streak, 1);
+        assert_eq!(long_gap.freezes_remaining, 2);
+        assert!(!long_gap.freeze_used);
     }
 
     #[test]

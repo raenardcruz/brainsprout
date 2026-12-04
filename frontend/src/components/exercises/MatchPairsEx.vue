@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import type { MatchPairsExercise } from '../../types';
 import { useAudioStore } from '../../stores/audio';
+import MediaAttachmentView from '../blocks/MediaAttachmentView.vue';
 
 const props = defineProps<{
   exercise: MatchPairsExercise;
@@ -20,7 +21,7 @@ const selectedLeft = ref<number | null>(null);
 const selectedRight = ref<number | null>(null);
 const matchedIndices = ref<Set<number>>(new Set());
 const wrongFlash = ref(false);
-const hadMistake = ref(false);
+const mistakeCount = ref(0);
 
 watch(
   () => props.exercise.id,
@@ -36,7 +37,7 @@ watch(
     selectedRight.value = null;
     matchedIndices.value = new Set();
     wrongFlash.value = false;
-    hadMistake.value = false;
+    mistakeCount.value = 0;
   },
   { immediate: true },
 );
@@ -52,11 +53,12 @@ function tryMatch() {
     selectedRight.value = null;
 
     if (next.size === props.exercise.pairs.length) {
-      emit('completed', hadMistake.value);
+      // Allow 1 accidental slip-up without failing the whole matching card
+      emit('completed', mistakeCount.value >= 2);
     }
   } else {
     audio.sfx.playWrong();
-    hadMistake.value = true;
+    mistakeCount.value += 1;
     wrongFlash.value = true;
     setTimeout(() => {
       wrongFlash.value = false;
@@ -84,8 +86,10 @@ function pickRight(idx: number) {
 <template>
   <div class="space-y-4">
     <h2 class="font-display text-xl sm:text-2xl font-bold text-[#1E293B]">{{ exercise.prompt }}</h2>
+    <MediaAttachmentView v-if="exercise.media" :media="exercise.media" />
     <p class="text-xs font-bold text-gray-500">
-      Tap a card on the left, then its matching partner on the right.
+      <span v-if="wrongFlash" class="text-amber-700">Almost! Try another match.</span>
+      <span v-else>Tap a card on the left, then its matching partner on the right.</span>
     </p>
 
     <div class="grid grid-cols-2 gap-2.5 sm:gap-4">

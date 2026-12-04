@@ -3,6 +3,8 @@ import { ref } from 'vue';
 import { apiRequest } from '../api/client';
 import type {
   ActivityMode,
+  GenerationJobSnapshot,
+  LearnerAgeBand,
   MistakeReviewItem,
   PendingShareInvite,
   PublicLibraryResponse,
@@ -43,6 +45,7 @@ export const useTopicsStore = defineStore('topics', () => {
     learning_goal: string;
     units_count: number;
     activity_mode?: ActivityMode;
+    age_band?: LearnerAgeBand;
     tags?: string[];
     is_public?: boolean;
     documents?: TopicDocumentUploadInput[];
@@ -53,6 +56,27 @@ export const useTopicsStore = defineStore('topics', () => {
     });
     await fetchHomeData();
     return created;
+  }
+
+  async function startTopicGenerationJob(payload: {
+    prompt: string;
+    difficulty: string;
+    learning_goal: string;
+    units_count: number;
+    activity_mode?: ActivityMode;
+    age_band?: LearnerAgeBand;
+    tags?: string[];
+    is_public?: boolean;
+    documents?: TopicDocumentUploadInput[];
+  }) {
+    return apiRequest<GenerationJobSnapshot>('/topics/jobs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async function getTopicGenerationJob(jobId: string) {
+    return apiRequest<GenerationJobSnapshot>(`/topics/jobs/${jobId}`);
   }
 
   async function updateTopicTags(topicId: string, tags: string[]) {
@@ -171,6 +195,8 @@ export const useTopicsStore = defineStore('topics', () => {
     loading,
     fetchHomeData,
     createTopic,
+    startTopicGenerationJob,
+    getTopicGenerationJob,
     updateTopicTags,
     publishTopic,
     fetchPublicLibrary,
