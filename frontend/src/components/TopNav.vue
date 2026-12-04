@@ -8,6 +8,7 @@ import {
   Volume2,
   VolumeX,
   Music,
+  SkipForward,
   Settings,
   LogOut,
   Sprout,
@@ -245,6 +246,15 @@ async function handleLogout() {
             <Music class="w-4 h-4" />
           </button>
 
+          <button
+            v-if="audio.bgmEnabled && audio.bgmTracks.length > 1"
+            @click="audio.nextBgmTrack()"
+            class="p-2 rounded-xl border-2 border-[#E2E8F0] hover:bg-gray-100 text-[#0EA5E9] cursor-pointer shrink-0"
+            :title="`Next track (${audio.currentBgmTrack?.title ?? 'BGM'})`"
+          >
+            <SkipForward class="w-4 h-4" />
+          </button>
+
           <RouterLink
             to="/settings"
             @click="audio.sfx.playClick()"
@@ -370,6 +380,21 @@ async function handleLogout() {
               </span>
               <span class="text-[11px] font-bold" :class="audio.bgmEnabled ? 'text-[#0284C7]' : 'text-gray-400'">
                 {{ audio.bgmEnabled ? 'On' : 'Off' }}
+              </span>
+            </button>
+
+            <button
+              v-if="audio.bgmEnabled && audio.bgmTracks.length > 1"
+              type="button"
+              @click="audio.nextBgmTrack()"
+              class="flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-extrabold text-gray-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <span class="flex items-center gap-2.5">
+                <SkipForward class="w-4 h-4 text-[#0EA5E9]" />
+                <span>Next Track</span>
+              </span>
+              <span class="text-[11px] font-bold text-gray-400 truncate max-w-[90px]">
+                {{ audio.currentBgmTrack?.title }}
               </span>
             </button>
 

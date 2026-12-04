@@ -19,6 +19,8 @@ import {
   ShieldCheck,
   Clock,
   Music,
+  SkipBack,
+  SkipForward,
   Box,
   Upload,
 } from 'lucide-vue-next';
@@ -585,32 +587,73 @@ async function savePersonalPrefs() {
       </div>
 
       <!-- Island Background Music -->
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-sky-50/70 border border-sky-200">
-        <div class="flex items-center gap-3">
-          <button
-            type="button"
-            @click="audio.toggleBgm()"
-            class="px-4 py-2 rounded-xl font-extrabold text-xs cursor-pointer inline-flex items-center gap-1.5"
-            :class="audio.bgmEnabled ? 'bg-[#0EA5E9] text-white' : 'bg-gray-200 text-gray-600'"
-          >
-            <Music class="w-3.5 h-3.5" />
-            {{ audio.bgmEnabled ? 'BGM ON' : 'BGM MUTED' }}
-          </button>
-          <span class="text-sm font-bold text-gray-700">3D Island Background Music</span>
+      <div class="flex flex-col gap-3 p-4 rounded-2xl bg-sky-50/70 border border-sky-200">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="flex items-center gap-3">
+            <button
+              type="button"
+              @click="audio.toggleBgm()"
+              class="px-4 py-2 rounded-xl font-extrabold text-xs cursor-pointer inline-flex items-center gap-1.5"
+              :class="audio.bgmEnabled ? 'bg-[#0EA5E9] text-white' : 'bg-gray-200 text-gray-600'"
+            >
+              <Music class="w-3.5 h-3.5" />
+              {{ audio.bgmEnabled ? 'BGM ON' : 'BGM MUTED' }}
+            </button>
+            <div>
+              <span class="text-sm font-bold text-gray-700 block">3D Island Background Music</span>
+              <span v-if="audio.currentBgmTrack" class="text-xs font-semibold text-sky-700">
+                Track: {{ audio.currentBgmTrack.title }}
+              </span>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              :value="audio.bgmVolume"
+              @input="(e) => audio.updateBgmSettings(audio.bgmEnabled, Number((e.target as HTMLInputElement).value), false)"
+              class="accent-[#0EA5E9] w-32 flex-1 sm:flex-initial"
+            />
+            <span class="text-xs font-extrabold text-sky-700 w-10 text-right">
+              {{ Math.round(audio.bgmVolume * 100) }}%
+            </span>
+          </div>
         </div>
-        <div class="flex items-center gap-3">
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.05"
-            :value="audio.bgmVolume"
-            @input="(e) => audio.updateBgmSettings(audio.bgmEnabled, Number((e.target as HTMLInputElement).value), false)"
-            class="accent-[#0EA5E9] w-32 flex-1 sm:flex-initial"
-          />
-          <span class="text-xs font-extrabold text-sky-700 w-10 text-right">
-            {{ Math.round(audio.bgmVolume * 100) }}%
-          </span>
+
+        <div
+          v-if="audio.bgmTracks.length > 1"
+          class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-sky-200/70"
+        >
+          <span class="text-xs font-extrabold text-sky-800">BGM Track</span>
+          <div class="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <button
+              type="button"
+              @click="audio.prevBgmTrack()"
+              class="p-1.5 rounded-xl bg-white border border-sky-200 text-sky-700 hover:bg-sky-100 cursor-pointer"
+              title="Previous track"
+            >
+              <SkipBack class="w-3.5 h-3.5" />
+            </button>
+            <select
+              :value="audio.currentBgmTrackId"
+              @change="(e) => audio.selectBgmTrack((e.target as HTMLSelectElement).value)"
+              class="px-3 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]"
+            >
+              <option v-for="track in audio.bgmTracks" :key="track.id" :value="track.id">
+                {{ track.title }}
+              </option>
+            </select>
+            <button
+              type="button"
+              @click="audio.nextBgmTrack()"
+              class="p-1.5 rounded-xl bg-white border border-sky-200 text-sky-700 hover:bg-sky-100 cursor-pointer"
+              title="Next track"
+            >
+              <SkipForward class="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 

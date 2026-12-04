@@ -1,6 +1,32 @@
 // Procedural Web Audio API Game Sound Synthesizer + Cozy Island BGM for BrainSprout
 // Ultra-low latency SFX + optional looping island BGM with Web Audio fallback.
 
+export interface BgmTrack {
+  id: string;
+  title: string;
+  webmSrc: string;
+}
+
+export const BGM_TRACKS: readonly BgmTrack[] = [
+  {
+    id: 'island-breeze',
+    title: 'Cozy Island Breeze',
+    webmSrc: '/audio/bgm.webm'
+  },
+  {
+    id: 'village-square-breeze',
+    title: 'Village Square Breeze',
+    webmSrc: '/audio/bgm2.webm'
+  },
+  {
+    id: 'where-the-palms-sway',
+    title: 'Where the Palms Sway',
+    webmSrc: '/audio/bgm3.webm'
+  },
+];
+
+type BgmTrackChangeListener = (track: BgmTrack, index: number) => void;
+
 function safeSetAudioVolume(audio: HTMLAudioElement, vol: number): void {
   try {
     audio.volume = Math.min(1, Math.max(0, vol));
@@ -18,6 +44,11 @@ class GameSoundEngine {
   private bgmAudio: HTMLAudioElement | null = null;
   private bgmActive = false;
   private bgmUnlockBound = false;
+  private bgmTrackIndex = 0;
+  private bgmTrackTriedFallback = false;
+  private bgmFailedTracksThisPass = 0;
+  private bgmSupportsWebm: boolean | null = null;
+  private bgmTrackListeners = new Set<BgmTrackChangeListener>();
 
   constructor() {
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -45,31 +76,64 @@ class GameSoundEngine {
     this.volume = Math.max(0, Math.min(1, volume));
   }
 
+  private getTrackSources(track: BgmTrack, audio: HTMLAudioElement): { primary: string; fallback: string } {
+    if (this.bgmSupportsWebm === null) {
+      this.bgmSupportsWebm =
+        audio.canPlayType('audio/webm; codecs="opus"') !== '' ||
+        audio.canPlayType('audio/webm') !== '';
+    }
+    return this.bgmSupportsWebm
+      ? { primary: track.webmSrc, fallback: "/audio/bgm.mp3" }
+      : { primary: "/audio/bgm.mp3", fallback: track.webmSrc };
+  }
+
+  private applyCurrentTrackSource(audio: HTMLAudioElement): void {
+    const track = this.getCurrentBgmTrack();
+    if (!track) return;
+    this.bgmTrackTriedFallback = false;
+    audio.loop = BGM_TRACKS.length <= 1;
+    const { primary } = this.getTrackSources(track, audio);
+    audio.src = primary;
+  }
+
+  private notifyTrackChange(): void {
+    const track = this.getCurrentBgmTrack();
+    if (!track) return;
+    for (const listener of this.bgmTrackListeners) {
+      listener(track, this.bgmTrackIndex);
+    }
+  }
+
   private ensureBgmAudio(): HTMLAudioElement | null {
     if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+    if (BGM_TRACKS.length === 0) return null;
     if (!this.bgmAudio) {
       const audio = new Audio();
-      audio.loop = true;
       audio.preload = 'none';
       (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
       audio.setAttribute('playsinline', '');
       safeSetAudioVolume(audio, this.bgmEnabled ? this.bgmVolume : 0);
 
-      // Prefer webm if supported, fallback to m4a
-      const supportsWebm =
-        audio.canPlayType('audio/webm; codecs="opus"') !== '' ||
-        audio.canPlayType('audio/webm') !== '';
-      const primarySrc = supportsWebm ? '/audio/bgm.webm' : '/audio/bgm.m4a';
-      const fallbackSrc = supportsWebm ? '/audio/bgm.m4a' : '/audio/bgm.webm';
-      audio.src = primarySrc;
+      this.applyCurrentTrackSource(audio);
 
-      let triedFallback = false;
-      audio.addEventListener(
-        'error',
-        () => {
-          if (triedFallback) return;
-          triedFallback = true;
-          audio.src = fallbackSrc;
+      audio.addEventListener('canplay', () => {
+        this.bgmFailedTracksThisPass = 0;
+      });
+
+      audio.addEventListener('ended', () => {
+        if (BGM_TRACKS.length > 1) {
+          this.advanceBgmTrack(1, true);
+        }
+      });
+
+      audio.addEventListener('error', () => {
+        const track = this.getCurrentBgmTrack();
+        if (!track) return;
+
+        if (!this.bgmTrackTriedFallback) {
+          this.bgmTrackTriedFallback = true;
+          const { fallback } = this.getTrackSources(track, audio);
+          audio.src = fallback;
           if (
             this.bgmActive &&
             this.bgmEnabled &&
@@ -77,9 +141,14 @@ class GameSoundEngine {
           ) {
             this.syncBgmPlayback();
           }
-        },
-        { once: true },
-      );
+          return;
+        }
+
+        this.bgmFailedTracksThisPass += 1;
+        if (BGM_TRACKS.length > 1 && this.bgmFailedTracksThisPass < BGM_TRACKS.length) {
+          this.advanceBgmTrack(1, false);
+        }
+      });
 
       this.bgmAudio = audio;
     }
@@ -146,6 +215,69 @@ class GameSoundEngine {
     this.setBgmActive(false);
   }
 
+  public getBgmTracks(): readonly BgmTrack[] {
+    return BGM_TRACKS;
+  }
+
+  public getCurrentBgmTrackIndex(): number {
+    return this.bgmTrackIndex;
+  }
+
+  public getCurrentBgmTrack(): BgmTrack | null {
+    return BGM_TRACKS[this.bgmTrackIndex] ?? null;
+  }
+
+  public onBgmTrackChange(listener: BgmTrackChangeListener): () => void {
+    this.bgmTrackListeners.add(listener);
+    return () => {
+      this.bgmTrackListeners.delete(listener);
+    };
+  }
+
+  public selectBgmTrack(trackIdOrIndex: string | number, resetFailures = true): void {
+    if (BGM_TRACKS.length === 0) return;
+
+    const targetIndex =
+      typeof trackIdOrIndex === 'number'
+        ? ((trackIdOrIndex % BGM_TRACKS.length) + BGM_TRACKS.length) % BGM_TRACKS.length
+        : BGM_TRACKS.findIndex((t) => t.id === trackIdOrIndex);
+
+    if (targetIndex < 0) return;
+
+    if (resetFailures) {
+      this.bgmFailedTracksThisPass = 0;
+    }
+
+    const changed = targetIndex !== this.bgmTrackIndex;
+    this.bgmTrackIndex = targetIndex;
+
+    if (this.bgmAudio) {
+      const wasPlaying = !this.bgmAudio.paused;
+      this.applyCurrentTrackSource(this.bgmAudio);
+      this.bgmAudio.currentTime = 0;
+      if ((wasPlaying || (this.bgmActive && this.bgmEnabled)) && this.bgmEnabled && this.bgmActive) {
+        this.syncBgmPlayback();
+      }
+    }
+
+    if (changed) {
+      this.notifyTrackChange();
+    }
+  }
+
+  private advanceBgmTrack(delta: number, resetFailures = true): void {
+    if (BGM_TRACKS.length <= 1) return;
+    this.selectBgmTrack(this.bgmTrackIndex + delta, resetFailures);
+  }
+
+  public nextBgmTrack(): void {
+    this.advanceBgmTrack(1, true);
+  }
+
+  public prevBgmTrack(): void {
+    this.advanceBgmTrack(-1, true);
+  }
+
   private ensureContext(): AudioContext | null {
     if (!this.enabled || this.volume <= 0.01) return null;
     if (typeof window === 'undefined') return null;
@@ -158,7 +290,7 @@ class GameSoundEngine {
       this.ctx = new AudioCtx();
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch(() => { });
     }
     return this.ctx;
   }

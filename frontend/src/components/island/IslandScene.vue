@@ -6,9 +6,9 @@
       <!-- Unit Buildings Overlays -->
       <template v-for="item in unitOverlays" :key="item.unit.id">
         <button
-          v-if="item.visible && item.unit.status === 'locked'"
+          v-if="item.visible && item.showTopBadge && item.unit.status === 'locked'"
           class="lock-float-badge"
-          :style="{ left: `${item.topX}px`, top: `${item.topY}px` }"
+          :style="{ left: `${item.topX}px`, top: `${item.topY}px`, zIndex: item.zIndex }"
           @click="$emit('locked-unit-click', item.unit)"
           title="Locked — complete the previous unit first"
         >
@@ -16,16 +16,17 @@
         </button>
 
         <div
-          v-else-if="item.visible && item.unit.is_foggy && !clearingUnitIds.has(item.unit.id)"
+          v-else-if="item.visible && item.tier !== 'hidden' && item.unit.is_foggy && !clearingUnitIds.has(item.unit.id)"
           class="fog-actions-float"
-          :style="{ left: `${item.topX}px`, top: `${item.topY}px` }"
+          :class="{ 'is-compact': item.tier !== 'full' }"
+          :style="{ left: `${item.topX}px`, top: `${item.topY}px`, zIndex: item.zIndex }"
         >
           <button class="clear-fog-pill" @click="$emit('open-review', item.unit)">
             <span>☁️</span>
-            <span>Clear Fog</span>
+            <span>{{ item.tier === 'full' ? 'Clear Fog' : 'Fog' }}</span>
           </button>
           <button
-            v-if="island.island_shields > 0"
+            v-if="item.tier === 'full' && island.island_shields > 0"
             class="shield-fog-pill"
             @click="$emit('clear-fog-shield', item.unit)"
             title="Pause Fog across this island for 48 hours (busy day / vacation freeze) — your recall quiz waits for you!"
@@ -36,17 +37,29 @@
         </div>
 
         <button
-          v-if="item.visible"
+          v-if="item.visible && item.tier !== 'hidden'"
           class="storybook-pill building-pill"
-          :class="{
-            locked: item.unit.status === 'locked',
-            foggy: item.unit.is_foggy && !clearingUnitIds.has(item.unit.id),
-            ready: item.unit.status === 'ready',
-          }"
-          :style="{ left: `${item.bottomX}px`, top: `${item.bottomY}px` }"
+          :class="[
+            `tier-${item.tier}`,
+            {
+              locked: item.unit.status === 'locked',
+              foggy: item.unit.is_foggy && !clearingUnitIds.has(item.unit.id),
+              ready: item.unit.status === 'ready',
+            },
+          ]"
+          :style="{ left: `${item.bottomX}px`, top: `${item.bottomY}px`, zIndex: item.zIndex }"
+          :title="item.unit.title"
           @click="handleUnitPillClick(item.unit)"
         >
-          <template v-if="item.unit.status === 'locked'">
+          <span v-if="item.tier === 'icon'" class="pill-icon-only">{{ unitTierIcon(item.unit) }}</span>
+          <template v-else-if="item.tier !== 'full'">
+            <span class="pill-title">
+              <template v-if="item.unit.status === 'locked'">🔒 </template>
+              <template v-else-if="item.unit.is_foggy && !clearingUnitIds.has(item.unit.id)">☁️ </template>
+              <template v-else-if="item.unit.mastery_level > 0">★ </template>{{ item.unit.title }}
+            </span>
+          </template>
+          <template v-else-if="item.unit.status === 'locked'">
             <span class="pill-title">🔒 {{ item.unit.title }}</span>
             <span class="pill-locked-sub">Complete previous unit to unlock</span>
           </template>
@@ -85,13 +98,18 @@
       <!-- Decorative Landmarks Overlays -->
       <template v-for="item in structureOverlays" :key="item.structure.id">
         <button
-          v-if="item.visible"
+          v-if="item.visible && item.tier !== 'hidden'"
           class="storybook-pill building-pill"
-          :style="{ left: `${item.bottomX}px`, top: `${item.bottomY}px` }"
+          :class="`tier-${item.tier}`"
+          :style="{ left: `${item.bottomX}px`, top: `${item.bottomY}px`, zIndex: item.zIndex }"
+          :title="item.structure.title"
           @click="$emit('open-structure', item.structure)"
         >
-          <span class="pill-title">🏛️ {{ item.structure.title }}</span>
-          <span class="pill-deco-sub">Landmark</span>
+          <span v-if="item.tier === 'icon'" class="pill-icon-only">🏛️</span>
+          <template v-else>
+            <span class="pill-title">🏛️ {{ item.structure.title }}</span>
+            <span v-if="item.tier === 'full'" class="pill-deco-sub">Landmark</span>
+          </template>
         </button>
       </template>
     </div>
@@ -355,13 +373,18 @@ const emit = defineEmits<{
 
 const audio = useAudioStore();
 
+type LabelTier = "full" | "compact" | "minimal" | "icon" | "hidden";
+
 interface UnitOverlay {
   unit: IslandUnitDto;
   visible: boolean;
+  showTopBadge: boolean;
   topX: number;
   topY: number;
   bottomX: number;
   bottomY: number;
+  tier: LabelTier;
+  zIndex: number;
 }
 
 interface StructureOverlay {
@@ -369,6 +392,8 @@ interface StructureOverlay {
   visible: boolean;
   bottomX: number;
   bottomY: number;
+  tier: LabelTier;
+  zIndex: number;
 }
 
 type RaycastPlacementResult =
@@ -1575,6 +1600,101 @@ function playUpgradeAnimation(unitId: string): void {
   upgradeBursts.push({ group, particles, targetObj, elapsed: 0 });
 }
 
+interface ScreenRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function unitTierIcon(unit: IslandUnitDto): string {
+  if (unit.status === "locked") return "🔒";
+  if (unit.is_foggy && !clearingUnitIds.value.has(unit.id)) return "☁️";
+  if (unit.mastery_level > 0) return "★";
+  return "▶";
+}
+
+function getBaseLabelTier(targetDist: number, isMobile: boolean): LabelTier {
+  if (isMobile) {
+    if (targetDist < 13) return "full";
+    if (targetDist < 19.5) return "compact";
+    return "minimal";
+  }
+  if (targetDist < 21) return "full";
+  if (targetDist < 25) return "compact";
+  return "minimal";
+}
+
+function estimateUnitLabelSize(
+  unit: IslandUnitDto,
+  tier: LabelTier,
+  isMobile: boolean,
+): { w: number; h: number } {
+  if (tier === "icon") {
+    return { w: isMobile ? 28 : 32, h: isMobile ? 24 : 28 };
+  }
+  if (tier === "minimal") {
+    const maxW = isMobile ? 72 : 95;
+    const textW = Math.min(unit.title.length * (isMobile ? 6.2 : 6.8), maxW);
+    return { w: textW + (isMobile ? 22 : 28), h: isMobile ? 22 : 25 };
+  }
+  if (tier === "compact") {
+    const maxW = isMobile ? 110 : 140;
+    const textW = Math.min(unit.title.length * (isMobile ? 6.5 : 7.6), maxW);
+    return { w: textW + (isMobile ? 26 : 36), h: isMobile ? 25 : 29 };
+  }
+  const maxW = isMobile ? 134 : 220;
+  const textW = Math.min(unit.title.length * (isMobile ? 6.6 : 8.2), maxW);
+  const hasSub =
+    unit.status === "locked" ||
+    unit.status === "ready" ||
+    unit.is_foggy ||
+    unit.mastery_level > 0;
+  return {
+    w: Math.min(textW + (isMobile ? 22 : 34), isMobile ? 152 : 260),
+    h: hasSub ? (isMobile ? 35 : 44) : isMobile ? 26 : 34,
+  };
+}
+
+function estimateStructureLabelSize(
+  structure: IslandStructureDto,
+  tier: LabelTier,
+  isMobile: boolean,
+): { w: number; h: number } {
+  if (tier === "icon") {
+    return { w: isMobile ? 28 : 32, h: isMobile ? 24 : 28 };
+  }
+  if (tier === "minimal") {
+    const maxW = isMobile ? 72 : 95;
+    const textW = Math.min((structure.title.length + 2) * (isMobile ? 6.2 : 6.8), maxW);
+    return { w: textW + (isMobile ? 20 : 26), h: isMobile ? 22 : 25 };
+  }
+  if (tier === "compact") {
+    const maxW = isMobile ? 110 : 140;
+    const textW = Math.min((structure.title.length + 2) * (isMobile ? 6.5 : 7.6), maxW);
+    return { w: textW + (isMobile ? 24 : 32), h: isMobile ? 25 : 29 };
+  }
+  const maxW = isMobile ? 134 : 220;
+  const textW = Math.min((structure.title.length + 2) * (isMobile ? 6.6 : 8.2), maxW);
+  return {
+    w: Math.min(textW + (isMobile ? 22 : 34), isMobile ? 152 : 260),
+    h: isMobile ? 35 : 44,
+  };
+}
+
+function makeRect(cx: number, cy: number, w: number, h: number): ScreenRect {
+  return { left: cx - w * 0.5, right: cx + w * 0.5, top: cy - h * 0.5, bottom: cy + h * 0.5 };
+}
+
+function rectsOverlap(a: ScreenRect, b: ScreenRect, pad = 4): boolean {
+  return !(
+    a.right + pad < b.left ||
+    a.left - pad > b.right ||
+    a.bottom + pad < b.top ||
+    a.top - pad > b.bottom
+  );
+}
+
 function updateOverlays(): void {
   if (!camera || !canvasHost.value) return;
   const w = canvasHost.value.clientWidth;
@@ -1594,7 +1714,36 @@ function updateOverlays(): void {
   prevProj.copy(camera.projectionMatrix);
   overlaysDirty = false;
 
-  const nextUnits: UnitOverlay[] = [];
+  const isMobile = w < 640;
+  const targetDist = controls ? camera.position.distanceTo(controls.target) : camera.position.length();
+  const baseTier = getBaseLabelTier(targetDist, isMobile);
+
+  type Candidate =
+    | {
+        kind: "unit";
+        unit: IslandUnitDto;
+        visible: boolean;
+        topX: number;
+        topY: number;
+        bottomX: number;
+        bottomY: number;
+        camDist: number;
+        tier: LabelTier;
+        zIndex: number;
+        showTopBadge: boolean;
+      }
+    | {
+        kind: "structure";
+        structure: IslandStructureDto;
+        visible: boolean;
+        bottomX: number;
+        bottomY: number;
+        camDist: number;
+        tier: LabelTier;
+        zIndex: number;
+      };
+
+  const candidates: Candidate[] = [];
   for (const unit of props.island.units) {
     const anchor = unitAnchors.get(unit.id);
     if (!anchor) continue;
@@ -1609,18 +1758,21 @@ function updateOverlays(): void {
     tmpBottomWorld.z += 1.25;
     tmpBottomWorld.project(camera);
 
-    nextUnits.push({
+    candidates.push({
+      kind: "unit",
       unit,
       visible: tmpBottomWorld.z < 1 && tmpBottomWorld.z > -1,
       topX: (tmpTopWorld.x * 0.5 + 0.5) * w,
       topY: (-tmpTopWorld.y * 0.5 + 0.5) * h,
       bottomX: (tmpBottomWorld.x * 0.5 + 0.5) * w,
       bottomY: (-tmpBottomWorld.y * 0.5 + 0.5) * h,
+      camDist: camera.position.distanceTo(anchor),
+      tier: "hidden",
+      zIndex: 1,
+      showTopBadge: false,
     });
   }
-  unitOverlays.value = nextUnits;
 
-  const nextStructures: StructureOverlay[] = [];
   for (const structure of props.island.structures ?? []) {
     const anchor = structureAnchors.get(structure.id);
     if (!anchor) continue;
@@ -1629,13 +1781,87 @@ function updateOverlays(): void {
     tmpBottomWorld.z += 1.25;
     tmpBottomWorld.project(camera);
 
-    nextStructures.push({
+    candidates.push({
+      kind: "structure",
       structure,
       visible: tmpBottomWorld.z < 1 && tmpBottomWorld.z > -1,
       bottomX: (tmpBottomWorld.x * 0.5 + 0.5) * w,
       bottomY: (-tmpBottomWorld.y * 0.5 + 0.5) * h,
+      camDist: camera.position.distanceTo(anchor),
+      tier: "hidden",
+      zIndex: 1,
     });
   }
+
+  // Place closest-to-camera labels first so foreground buildings keep richer labels
+  const byDist = [...candidates].sort((a, b) => a.camDist - b.camDist);
+  const placedRects: ScreenRect[] = [];
+  const tierFallbacks: LabelTier[] =
+    baseTier === "full"
+      ? ["full", "compact", "minimal", "icon"]
+      : baseTier === "compact"
+        ? ["compact", "minimal", "icon"]
+        : ["minimal", "icon"];
+
+  byDist.forEach((c, idx) => {
+    c.zIndex = 100 + (byDist.length - idx);
+    if (!c.visible) return;
+    for (const candidateTier of tierFallbacks) {
+      const size =
+        c.kind === "unit"
+          ? estimateUnitLabelSize(c.unit, candidateTier, isMobile)
+          : estimateStructureLabelSize(c.structure, candidateTier, isMobile);
+      const rect = makeRect(c.bottomX, c.bottomY, size.w, size.h);
+      if (!placedRects.some((r) => rectsOverlap(rect, r))) {
+        c.tier = candidateTier;
+        placedRects.push(rect);
+        break;
+      }
+    }
+  });
+
+  // Only show floating lock badge when in full tier and it won't cover another label
+  const lockSize = isMobile ? 28 : 34;
+  for (const c of byDist) {
+    if (c.kind === "unit" && c.visible && c.tier === "full" && c.unit.status === "locked") {
+      const lockRect = makeRect(c.topX, c.topY, lockSize, lockSize);
+      if (!placedRects.some((r) => rectsOverlap(lockRect, r, 2))) {
+        c.showTopBadge = true;
+        placedRects.push(lockRect);
+      }
+    }
+  }
+
+  // Render farthest-to-closest so closer labels stack above farther ones
+  const ordered = byDist.reverse();
+  const nextUnits: UnitOverlay[] = [];
+  const nextStructures: StructureOverlay[] = [];
+  for (const c of ordered) {
+    if (c.kind === "unit") {
+      nextUnits.push({
+        unit: c.unit,
+        visible: c.visible,
+        showTopBadge: c.showTopBadge,
+        topX: c.topX,
+        topY: c.topY,
+        bottomX: c.bottomX,
+        bottomY: c.bottomY,
+        tier: c.tier,
+        zIndex: c.zIndex,
+      });
+    } else {
+      nextStructures.push({
+        structure: c.structure,
+        visible: c.visible,
+        bottomX: c.bottomX,
+        bottomY: c.bottomY,
+        tier: c.tier,
+        zIndex: c.zIndex,
+      });
+    }
+  }
+
+  unitOverlays.value = nextUnits;
   structureOverlays.value = nextStructures;
 }
 
@@ -2066,6 +2292,7 @@ onBeforeUnmount(() => {
 .overlay-layer {
   position: absolute;
   inset: 0;
+  z-index: 1;
   pointer-events: none;
   overflow: hidden;
   transition: opacity 0.18s ease;
@@ -2234,6 +2461,45 @@ onBeforeUnmount(() => {
 
 .building-pill:hover {
   transform: translate(-50%, -50%) scale(1.05);
+}
+
+.building-pill.tier-compact {
+  padding: 4px 10px;
+}
+
+.building-pill.tier-compact .pill-title {
+  font-size: 12.5px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.building-pill.tier-minimal {
+  padding: 3px 8px;
+}
+
+.building-pill.tier-minimal .pill-title {
+  font-size: 11.5px;
+  max-width: 95px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.building-pill.tier-icon {
+  padding: 4px 8px;
+  line-height: 1;
+}
+
+.pill-icon-only {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.fog-actions-float.is-compact .clear-fog-pill {
+  padding: 3px 8px;
+  font-size: 11px;
 }
 
 .building-pill.locked {
@@ -2414,6 +2680,34 @@ onBeforeUnmount(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .building-pill.tier-compact {
+    padding: 3px 8px;
+    max-width: 130px;
+  }
+
+  .building-pill.tier-compact .pill-title {
+    font-size: 11px;
+    max-width: 110px;
+  }
+
+  .building-pill.tier-minimal {
+    padding: 2px 7px;
+    max-width: 92px;
+  }
+
+  .building-pill.tier-minimal .pill-title {
+    font-size: 10.5px;
+    max-width: 72px;
+  }
+
+  .building-pill.tier-icon {
+    padding: 3px 6px;
+  }
+
+  .pill-icon-only {
+    font-size: 12px;
   }
 
   .pill-locked-sub {

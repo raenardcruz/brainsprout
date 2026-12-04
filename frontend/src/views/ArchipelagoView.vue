@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  SkipForward,
   SlidersHorizontal,
   X,
 } from 'lucide-vue-next';
@@ -696,6 +697,21 @@ function handleBackToCatalog() {
                 </span>
               </button>
 
+              <button
+                v-if="audio.bgmEnabled && audio.bgmTracks.length > 1"
+                type="button"
+                @click="audio.nextBgmTrack()"
+                class="flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-extrabold text-gray-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <span class="flex items-center gap-2.5">
+                  <SkipForward class="w-4 h-4 text-[#059669]" />
+                  <span>Next Track</span>
+                </span>
+                <span class="text-[11px] font-bold text-gray-400 truncate max-w-[90px]">
+                  {{ audio.currentBgmTrack?.title }}
+                </span>
+              </button>
+
               <div class="border-t border-slate-100 mt-0.5 pt-1.5 px-1 flex items-center justify-between gap-1">
                 <button
                   type="button"
@@ -815,6 +831,15 @@ function handleBackToCatalog() {
           :title="audio.bgmEnabled ? 'Mute Island BGM' : 'Play Island BGM'"
         >
           <Music class="w-4 h-4" />
+        </button>
+
+        <button
+          v-if="audio.bgmEnabled && audio.bgmTracks.length > 1"
+          @click="audio.nextBgmTrack()"
+          class="storybook-pill p-1.5 text-xs text-[#059669] cursor-pointer"
+          :title="`Next track (${audio.currentBgmTrack?.title ?? 'BGM'})`"
+        >
+          <SkipForward class="w-4 h-4" />
         </button>
 
         <div class="storybook-pill px-1.5 py-1 inline-flex items-center gap-1">
