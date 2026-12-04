@@ -8,11 +8,11 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    middleware::auth::AuthUser,
+    middleware::auth::{AuthUser, EducatorUser},
     models::{
         share::{
-            CreateDirectShareRequest, PendingShareInvite, SharePreviewDto, ToggleShareLinkRequest,
-            TopicShareEntry, TopicSharesResponse,
+            AssignTopicRequest, AssignTopicResponse, CreateDirectShareRequest, PendingShareInvite,
+            SharePreviewDto, ToggleShareLinkRequest, TopicShareEntry, TopicSharesResponse,
         },
         topic::TopicRow,
     },
@@ -102,6 +102,21 @@ pub async fn create_direct_share(
 
     let (target_id, target_username, target_display) = target
         .ok_or_else(|| AppError::NotFound("No BrainSprout user matches that username or email".to_string()))?;
+
+    if topic.visibility != "public" {
+        let same_account: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT id FROM account_memberships WHERE user_id = $1 AND account_id = $2",
+        )
+        .bind(target_id)
+        .bind(topic.account_id)
+        .fetch_optional(&state.pool)
+        .await?;
+        if same_account.is_none() {
+            return Err(AppError::Forbidden(
+                "You can only share non-public topics with members of the same account".to_string(),
+            ));
+        }
+    }
 
     if target_id == auth.id {
         return Err(AppError::BadRequest(
@@ -293,6 +308,8 @@ pub async fn preview_share_code(
     #[derive(sqlx::FromRow)]
     struct Row {
         id: Uuid,
+        account_id: Uuid,
+        visibility: String,
         title: String,
         description: String,
         difficulty: String,
@@ -307,7 +324,7 @@ pub async fn preview_share_code(
 
     let row: Row = sqlx::query_as(
         r#"
-        SELECT t.id, t.title, t.description, t.difficulty, t.icon_emoji, t.accent_color,
+        SELECT t.id, t.account_id, t.visibility, t.title, t.description, t.difficulty, t.icon_emoji, t.accent_color,
                t.share_link_enabled,
                u.username AS creator_username,
                u.display_name AS creator_display_name,
@@ -326,6 +343,12 @@ pub async fn preview_share_code(
     if !row.share_link_enabled {
         return Err(AppError::Forbidden(
             "This share link is currently disabled by its creator".to_string(),
+        ));
+    }
+
+    if row.visibility != "public" && row.account_id != auth.account_id {
+        return Err(AppError::Forbidden(
+            "This topic belongs to another account and is not publicly shared".to_string(),
         ));
     }
 
@@ -358,17 +381,22 @@ pub async fn enroll_via_share_code(
     Path(code): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let clean_code = code.trim().to_uppercase();
-    let topic: Option<(Uuid, bool, String)> =
-        sqlx::query_as("SELECT id, share_link_enabled, biome FROM topics WHERE share_code = $1")
+    let topic: Option<(Uuid, Uuid, String, bool, String)> =
+        sqlx::query_as("SELECT id, account_id, visibility, share_link_enabled, biome FROM topics WHERE share_code = $1")
             .bind(&clean_code)
             .fetch_optional(&state.pool)
             .await?;
 
-    let (topic_id, enabled, biome) =
+    let (topic_id, topic_account_id, visibility, enabled, biome) =
         topic.ok_or_else(|| AppError::NotFound("Invalid share code".to_string()))?;
     if !enabled {
         return Err(AppError::Forbidden(
             "This share link is disabled by its creator".to_string(),
+        ));
+    }
+    if visibility != "public" && topic_account_id != auth.account_id {
+        return Err(AppError::Forbidden(
+            "This topic belongs to another account and is not publicly shared".to_string(),
         ));
     }
 
@@ -391,4 +419,94 @@ pub async fn enroll_via_share_code(
     tx.commit().await?;
 
     Ok(Json(json!({ "ok": true, "topic_id": topic_id })))
+}
+
+pub async fn assign_topic_to_students(
+    State(state): State<AppState>,
+    EducatorUser(auth): EducatorUser,
+    Path(topic_id): Path<Uuid>,
+    Json(req): Json<AssignTopicRequest>,
+) -> Result<Json<AssignTopicResponse>, AppError> {
+    if req.student_ids.is_empty() {
+        return Err(AppError::BadRequest(
+            "Select at least one student to assign this lesson".to_string(),
+        ));
+    }
+
+    let topic: TopicRow = sqlx::query_as("SELECT * FROM topics WHERE id = $1")
+        .bind(topic_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
+
+    if topic.visibility != "public" && topic.account_id != auth.account_id && !auth.is_admin {
+        return Err(AppError::Forbidden(
+            "You can only assign topics from your own account or the public library".to_string(),
+        ));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let mut assigned_count = 0usize;
+
+    for student_id in &req.student_ids {
+        let valid_student: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT user_id FROM account_memberships WHERE user_id = $1 AND account_id = $2 AND role = 'student'",
+        )
+        .bind(student_id)
+        .bind(auth.account_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if valid_student.is_none() {
+            return Err(AppError::Forbidden(
+                "All assigned users must be students in your account".to_string(),
+            ));
+        }
+
+        if auth.role == "parent" && !auth.is_admin {
+            let linked: Option<(Uuid,)> = sqlx::query_as(
+                "SELECT id FROM parent_student_links WHERE account_id = $1 AND parent_id = $2 AND student_id = $3",
+            )
+            .bind(auth.account_id)
+            .bind(auth.id)
+            .bind(student_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if linked.is_none() {
+                return Err(AppError::Forbidden(
+                    "Parents can only assign lessons to their linked children".to_string(),
+                ));
+            }
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO topic_enrollments (id, user_id, topic_id, role, assigned_by_user_id)
+            VALUES ($1, $2, $3, 'assigned', $4)
+            ON CONFLICT (user_id, topic_id)
+            DO UPDATE SET role = CASE WHEN topic_enrollments.role = 'owner' THEN 'owner' ELSE 'assigned' END,
+                          assigned_by_user_id = EXCLUDED.assigned_by_user_id
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(student_id)
+        .bind(topic_id)
+        .bind(auth.id)
+        .execute(&mut *tx)
+        .await?;
+
+        crate::services::island_layout::ensure_user_island_initialized(
+            &mut tx,
+            *student_id,
+            topic_id,
+            &topic.biome,
+        )
+        .await?;
+        assigned_count += 1;
+    }
+
+    tx.commit().await?;
+
+    Ok(Json(AssignTopicResponse { assigned_count }))
 }

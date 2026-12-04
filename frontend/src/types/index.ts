@@ -1,8 +1,31 @@
 export type LearnerAgeBand = 'ages_6_8' | 'ages_9_11' | 'ages_12_14' | 'general';
 export type PracticeMode = 'cozy' | 'challenge';
+export type AccountRole = 'admin' | 'teacher' | 'parent' | 'student';
+export type AllowedGameMode = 'quest_path' | 'island_mode' | 'both';
+export type StudentLibraryAccess = 'disabled' | 'account_only' | 'account_and_public';
+export type TopicVisibility = 'private' | 'account' | 'public';
+
+export interface AccountMembership {
+  account_id: string;
+  account_name: string;
+  role: AccountRole;
+  ai_approved: boolean;
+  account_ai_enabled: boolean;
+  account_invites_enabled: boolean;
+  allowed_game_mode: AllowedGameMode;
+  student_library_access: StudentLibraryAccess;
+}
 
 export interface UserProfile {
   id: string;
+  account_id: string;
+  account_name: string;
+  role: AccountRole;
+  account_ai_enabled: boolean;
+  account_invites_enabled: boolean;
+  allowed_game_mode: AllowedGameMode;
+  student_library_access: StudentLibraryAccess;
+  accounts: AccountMembership[];
   username: string;
   email: string;
   display_name: string;
@@ -30,6 +53,8 @@ export interface UserProfile {
 
 export interface AdminUserSummary {
   id: string;
+  account_id: string;
+  role: AccountRole;
   username: string;
   email: string;
   display_name: string;
@@ -38,6 +63,75 @@ export interface AdminUserSummary {
   total_xp: number;
   topics_created: number;
   created_at: string;
+}
+
+export interface AccountRow {
+  id: string;
+  name: string;
+  ai_enabled: boolean;
+  invites_enabled: boolean;
+  allowed_game_mode: AllowedGameMode;
+  student_library_access: StudentLibraryAccess;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminAccountSummary {
+  id: string;
+  name: string;
+  ai_enabled: boolean;
+  invites_enabled: boolean;
+  allowed_game_mode: AllowedGameMode;
+  student_library_access: StudentLibraryAccess;
+  members_count: number;
+  students_count: number;
+  topics_count: number;
+  admin_username: string | null;
+  admin_email: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccountInvite {
+  id: string;
+  account_id: string;
+  code: string;
+  role: AccountRole;
+  created_by_user_id: string;
+  max_uses: number | null;
+  uses_count: number;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface InvitePreview {
+  code: string;
+  account_id: string;
+  account_name: string;
+  role: AccountRole;
+  valid: boolean;
+  reason: string | null;
+}
+
+export interface ParentStudentLink {
+  id: string;
+  account_id: string;
+  parent_id: string;
+  parent_username: string;
+  parent_display_name: string;
+  student_id: string;
+  student_username: string;
+  student_display_name: string;
+  created_at: string;
+}
+
+export interface StudentSummary {
+  id: string;
+  username: string;
+  display_name: string;
+  email: string;
+  total_xp: number;
+  current_streak: number;
 }
 
 export interface AiModel {
@@ -294,7 +388,7 @@ export interface TopicSummary {
   id: string;
   creator_id: string;
   creator_username: string;
-  role: 'owner' | 'shared';
+  role: 'owner' | 'shared' | 'assigned';
   title: string;
   prompt: string;
   description: string;
@@ -313,6 +407,7 @@ export interface TopicSummary {
   share_code: string;
   share_link_enabled: boolean;
   is_public: boolean;
+  visibility?: TopicVisibility;
   published_at: string | null;
   tags: string[];
   total_units: number;
@@ -333,7 +428,7 @@ export interface TopicDetail {
   id: string;
   creator_id: string;
   creator_username: string;
-  role: 'owner' | 'shared';
+  role: 'owner' | 'shared' | 'assigned';
   title: string;
   prompt: string;
   description: string;
@@ -351,6 +446,7 @@ export interface TopicDetail {
   share_code: string;
   share_link_enabled: boolean;
   is_public: boolean;
+  visibility?: TopicVisibility;
   published_at: string | null;
   tags: string[];
   enrollment_xp: number;
@@ -552,6 +648,7 @@ export interface PublicTopic {
   learners_count: number;
   tags: string[];
   already_enrolled: boolean;
+  visibility?: TopicVisibility;
   published_at: string | null;
   created_at: string;
 }
@@ -712,7 +809,7 @@ export interface IslandDecorItem {
 
 export interface IslandTopicDto {
   id: string;
-  role: 'owner' | 'shared';
+  role: 'owner' | 'shared' | 'assigned';
   title: string;
   description: string;
   difficulty: string;

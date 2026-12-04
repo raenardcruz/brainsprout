@@ -462,6 +462,20 @@ pub async fn create_topic_with_progress(
         None => pick_biome_for_topic_seed(&stage1.title).to_string(),
     };
 
+    let visibility = match req.visibility.as_deref() {
+        Some("public") => "public",
+        Some("account") => "account",
+        Some("private") => "private",
+        _ => {
+            if is_public {
+                "public"
+            } else {
+                "private"
+            }
+        }
+    };
+    let is_public = visibility == "public";
+
     let mut tx = match state.pool.begin().await {
         Ok(t) => t,
         Err(e) => {
@@ -474,12 +488,12 @@ pub async fn create_topic_with_progress(
     let topic: TopicRow = sqlx::query_as(
         r#"
         INSERT INTO topics (
-            id, creator_id, title, prompt, description, difficulty,
+            id, account_id, creator_id, title, prompt, description, difficulty,
             icon_emoji, accent_color, learning_goal, activity_mode, biome, age_band, source_type, generation_status,
             quality_score, quality_report,
-            share_code, share_link_enabled, is_public, published_at
+            share_code, share_link_enabled, is_public, visibility, published_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'ai', $13, $14, $15, $16, FALSE, $17, CASE WHEN $17 THEN NOW() ELSE NULL END)
+        VALUES ($1, (SELECT account_id FROM users WHERE id = $2), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'ai', $13, $14, $15, $16, FALSE, $17, $18, CASE WHEN $18 <> 'private' THEN NOW() ELSE NULL END)
         RETURNING *
         "#,
     )
@@ -500,6 +514,7 @@ pub async fn create_topic_with_progress(
     .bind(&unit1_report_json)
     .bind(&share_code)
     .bind(is_public)
+    .bind(visibility)
     .fetch_one(&mut *tx)
     .await?;
 

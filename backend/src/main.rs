@@ -103,9 +103,18 @@ async fn main() {
         .route("/api/health", get(routes::health::health))
         // Auth
         .route("/api/auth/register", post(routes::auth::register))
+        .route("/api/auth/invites/{code}", get(routes::auth::preview_invite))
         .route("/api/auth/login", post(routes::auth::login))
         .route("/api/auth/logout", post(routes::auth::logout))
         .route("/api/auth/me", get(routes::auth::me))
+        .route(
+            "/api/auth/switch-account",
+            post(routes::auth::switch_account),
+        )
+        .route(
+            "/api/auth/join-invite",
+            post(routes::auth::join_invite_authenticated),
+        )
         .route(
             "/api/auth/me/preferences",
             patch(routes::auth::update_preferences),
@@ -132,11 +141,61 @@ async fn main() {
             "/api/models/discover",
             post(routes::settings::discover_gemini_models),
         )
-        // Admin User Approvals
+        // Admin User Approvals & Accounts Management
         .route("/api/admin/users", get(routes::users::list_users))
         .route(
             "/api/admin/users/{id}/approval",
             patch(routes::users::update_user_approval),
+        )
+        .route(
+            "/api/admin/accounts",
+            get(routes::accounts::admin_list_accounts),
+        )
+        .route(
+            "/api/admin/accounts/{id}",
+            patch(routes::accounts::admin_update_account)
+                .delete(routes::accounts::admin_delete_account),
+        )
+        .route(
+            "/api/admin/accounts/{id}/members",
+            get(routes::accounts::admin_list_account_members),
+        )
+        // Account Admin & Educator Routes
+        .route("/api/account", get(routes::accounts::get_my_account))
+        .route(
+            "/api/account/settings",
+            patch(routes::accounts::update_my_account_settings),
+        )
+        .route(
+            "/api/account/members",
+            get(routes::accounts::list_account_members)
+                .post(routes::accounts::create_account_member),
+        )
+        .route(
+            "/api/account/members/{id}",
+            patch(routes::accounts::update_account_member),
+        )
+        .route(
+            "/api/account/invites",
+            get(routes::accounts::list_account_invites)
+                .post(routes::accounts::create_account_invite),
+        )
+        .route(
+            "/api/account/invites/{id}",
+            delete(routes::accounts::delete_account_invite),
+        )
+        .route(
+            "/api/account/links",
+            get(routes::accounts::list_parent_student_links)
+                .post(routes::accounts::create_parent_student_link),
+        )
+        .route(
+            "/api/account/links/{id}",
+            delete(routes::accounts::delete_parent_student_link),
+        )
+        .route(
+            "/api/account/students",
+            get(routes::accounts::list_accessible_students),
         )
         // Topics & Background Generation + Manual Visual Studio
         .route(
@@ -332,7 +391,11 @@ async fn main() {
             "/api/insights/copilot",
             get(routes::gameplay::get_copilot_insights),
         )
-        // Sharing
+        // Sharing & Lesson Assignment
+        .route(
+            "/api/topics/{id}/assign",
+            post(routes::shares::assign_topic_to_students),
+        )
         .route(
             "/api/topics/{id}/shares",
             get(routes::shares::get_topic_shares).post(routes::shares::create_direct_share),
@@ -429,17 +492,45 @@ async fn seed_initial_admin(pool: &sqlx::PgPool, config: &AppConfig) -> Result<(
         tracing::info!("Promoted existing user '{username}' to initial admin");
     } else {
         let pw_hash = hash_password(password)?;
+        let default_account_id = Uuid::parse_str("00000000-0000-0000-0000-000000000001")
+            .expect("valid default account uuid");
         sqlx::query(
             r#"
-            INSERT INTO users (id, username, email, display_name, password_hash, is_admin, ai_approved)
-            VALUES ($1, $2, $3, $4, $5, TRUE, TRUE)
+            INSERT INTO accounts (id, name, ai_enabled, invites_enabled, allowed_game_mode, student_library_access)
+            VALUES ($1, 'Default Account', TRUE, TRUE, 'both', 'account_and_public')
+            ON CONFLICT (id) DO NOTHING
             "#,
         )
-        .bind(Uuid::new_v4())
+        .bind(default_account_id)
+        .execute(pool)
+        .await?;
+
+        let admin_id = Uuid::new_v4();
+        sqlx::query(
+            r#"
+            INSERT INTO users (id, account_id, role, username, email, display_name, password_hash, is_admin, ai_approved)
+            VALUES ($1, $2, 'admin', $3, $4, $5, $6, TRUE, TRUE)
+            "#,
+        )
+        .bind(admin_id)
+        .bind(default_account_id)
         .bind(&username)
         .bind(&email)
         .bind(&config.admin_display_name)
         .bind(&pw_hash)
+        .execute(pool)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO account_memberships (id, user_id, account_id, role, ai_approved)
+            VALUES ($1, $2, $3, 'admin', TRUE)
+            ON CONFLICT (user_id, account_id) DO NOTHING
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(admin_id)
+        .bind(default_account_id)
         .execute(pool)
         .await?;
         tracing::info!("Seeded initial admin account '{username}' from environment variables");

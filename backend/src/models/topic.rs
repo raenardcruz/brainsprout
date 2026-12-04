@@ -25,6 +25,8 @@ pub struct CreateTopicRequest {
     #[serde(default)]
     pub is_public: Option<bool>,
     #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
     pub biome: Option<String>,
     #[serde(default)]
     pub age_band: Option<String>,
@@ -39,7 +41,8 @@ pub struct UpdateTopicTagsRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct PublishTopicRequest {
-    pub is_public: bool,
+    pub is_public: Option<bool>,
+    pub visibility: Option<String>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
@@ -65,6 +68,7 @@ pub struct TopicDocumentMetaDto {
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct TopicRow {
     pub id: Uuid,
+    pub account_id: Uuid,
     pub creator_id: Uuid,
     pub title: String,
     pub prompt: String,
@@ -77,6 +81,7 @@ pub struct TopicRow {
     pub share_code: String,
     pub share_link_enabled: bool,
     pub is_public: bool,
+    pub visibility: String,
     pub published_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -149,6 +154,7 @@ pub struct TopicSummaryDto {
     pub share_code: String,
     pub share_link_enabled: bool,
     pub is_public: bool,
+    pub visibility: String,
     pub published_at: Option<DateTime<Utc>>,
     pub tags: Vec<String>,
     pub total_units: i64,
@@ -230,6 +236,7 @@ pub struct TopicDetailDto {
     pub share_code: String,
     pub share_link_enabled: bool,
     pub is_public: bool,
+    pub visibility: String,
     pub published_at: Option<DateTime<Utc>>,
     pub tags: Vec<String>,
     pub enrollment_xp: i32,
@@ -385,6 +392,7 @@ pub struct PublicTopicDto {
     pub learners_count: i64,
     pub tags: Vec<String>,
     pub already_enrolled: bool,
+    pub visibility: String,
     pub published_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }

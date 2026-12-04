@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { X, Link2, Copy, Check, UserPlus, Trash2, RefreshCw, Globe } from 'lucide-vue-next';
+import { X, Link2, Copy, Check, UserPlus, Trash2, RefreshCw, Globe, Building2, Lock, GraduationCap } from 'lucide-vue-next';
 import { apiRequest } from '../api/client';
-import type { TopicShareEntry, TopicSharesResponse } from '../types';
+import type { StudentSummary, TopicShareEntry, TopicSharesResponse, TopicVisibility } from '../types';
 import { useAudioStore } from '../stores/audio';
 import { useTopicsStore } from '../stores/topics';
 
@@ -11,6 +11,7 @@ const props = defineProps<{
   topicId: string;
   topicTitle: string;
   isPublic?: boolean;
+  visibility?: TopicVisibility;
 }>();
 
 const emit = defineEmits<{
@@ -20,21 +21,31 @@ const emit = defineEmits<{
 
 const audio = useAudioStore();
 const topicsStore = useTopicsStore();
-const tab = ref<'user' | 'link' | 'public'>('user');
+const tab = ref<'assign' | 'user' | 'link' | 'public'>('assign');
 const shares = ref<TopicSharesResponse | null>(null);
-const publicState = ref(false);
+const visibilityState = ref<TopicVisibility>('private');
 const publishing = ref(false);
 const identifier = ref('');
 const loading = ref(false);
 const errorMsg = ref('');
 const copied = ref(false);
 
+const students = ref<StudentSummary[]>([]);
+const selectedStudentIds = ref<string[]>([]);
+const assigning = ref(false);
+const assignSuccessMsg = ref('');
+
 async function loadShares() {
   if (!props.topicId) return;
   loading.value = true;
   errorMsg.value = '';
   try {
-    shares.value = await apiRequest<TopicSharesResponse>(`/topics/${props.topicId}/shares`);
+    const [sharesRes, studentsRes] = await Promise.all([
+      apiRequest<TopicSharesResponse>(`/topics/${props.topicId}/shares`),
+      apiRequest<StudentSummary[]>('/account/students').catch(() => [] as StudentSummary[]),
+    ]);
+    shares.value = sharesRes;
+    students.value = studentsRes;
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to load sharing settings';
   } finally {
@@ -47,26 +58,55 @@ watch(
   (isOpen) => {
     if (isOpen) {
       identifier.value = '';
-      publicState.value = Boolean(props.isPublic);
+      selectedStudentIds.value = [];
+      assignSuccessMsg.value = '';
+      visibilityState.value = props.visibility ?? (props.isPublic ? 'public' : 'private');
       loadShares();
     }
   },
 );
 
-async function togglePublic(next: boolean) {
+async function setVisibility(next: TopicVisibility) {
   if (!props.topicId || publishing.value) return;
   publishing.value = true;
   errorMsg.value = '';
   try {
     const res = await topicsStore.publishTopic(props.topicId, next);
-    publicState.value = res.is_public;
+    visibilityState.value = res.visibility;
     audio.sfx.playCorrect(1);
     emit('published', res.is_public);
   } catch (err) {
     audio.sfx.playWrong();
-    errorMsg.value = err instanceof Error ? err.message : 'Failed to update public library status';
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to update visibility';
   } finally {
     publishing.value = false;
+  }
+}
+
+function toggleStudent(id: string) {
+  const idx = selectedStudentIds.value.indexOf(id);
+  if (idx === -1) selectedStudentIds.value.push(id);
+  else selectedStudentIds.value.splice(idx, 1);
+}
+
+async function assignSelected() {
+  if (!props.topicId || selectedStudentIds.value.length === 0 || assigning.value) return;
+  assigning.value = true;
+  errorMsg.value = '';
+  assignSuccessMsg.value = '';
+  try {
+    const res = await apiRequest<{ assigned_count: number }>(`/topics/${props.topicId}/assign`, {
+      method: 'POST',
+      body: JSON.stringify({ student_ids: selectedStudentIds.value }),
+    });
+    audio.sfx.playCorrect(2);
+    assignSuccessMsg.value = `Assigned to ${res.assigned_count} student${res.assigned_count === 1 ? '' : 's'}!`;
+    selectedStudentIds.value = [];
+  } catch (err) {
+    audio.sfx.playWrong();
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to assign lesson';
+  } finally {
+    assigning.value = false;
   }
 }
 
@@ -143,27 +183,34 @@ async function copyLink() {
         </p>
       </div>
 
-      <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-gray-100">
+      <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-gray-100">
+        <button
+          @click="tab = 'assign'"
+          class="py-2 rounded-xl text-xs font-extrabold cursor-pointer"
+          :class="tab === 'assign' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
+        >
+          Assign
+        </button>
         <button
           @click="tab = 'user'"
-          class="py-2 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer"
+          class="py-2 rounded-xl text-xs font-extrabold cursor-pointer"
           :class="tab === 'user' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
         >
           Direct User
         </button>
         <button
           @click="tab = 'link'"
-          class="py-2 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer"
+          class="py-2 rounded-xl text-xs font-extrabold cursor-pointer"
           :class="tab === 'link' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
         >
           Share Link
         </button>
         <button
           @click="tab = 'public'"
-          class="py-2 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer"
+          class="py-2 rounded-xl text-xs font-extrabold cursor-pointer"
           :class="tab === 'public' ? 'bg-white shadow-xs text-[#1E293B]' : 'text-gray-500'"
         >
-          Public Library
+          Publish
         </button>
       </div>
 
@@ -174,7 +221,55 @@ async function copyLink() {
         {{ errorMsg }}
       </div>
 
-      <div v-if="tab === 'user'" class="space-y-4">
+      <div v-if="tab === 'assign'" class="space-y-4">
+        <div
+          v-if="assignSuccessMsg"
+          class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold"
+        >
+          {{ assignSuccessMsg }}
+        </div>
+
+        <div v-if="students.length === 0" class="p-4 rounded-2xl bg-gray-50 border border-gray-200 text-center text-xs font-bold text-gray-500">
+          No students available to assign in your account yet. Invite or link students in Settings.
+        </div>
+
+        <template v-else>
+          <div class="space-y-2 max-h-52 overflow-y-auto">
+            <label
+              v-for="st in students"
+              :key="st.id"
+              class="flex items-center justify-between p-3 rounded-2xl border-2 cursor-pointer transition-colors"
+              :class="selectedStudentIds.includes(st.id) ? 'border-[#10B981] bg-emerald-50/50' : 'border-[#E2E8F0] hover:bg-gray-50'"
+            >
+              <div class="flex items-center gap-2.5 min-w-0">
+                <input
+                  type="checkbox"
+                  :checked="selectedStudentIds.includes(st.id)"
+                  @change="toggleStudent(st.id)"
+                  class="w-4 h-4 accent-[#10B981]"
+                />
+                <div class="min-w-0">
+                  <div class="font-extrabold text-sm text-[#1E293B] truncate">{{ st.display_name }}</div>
+                  <div class="text-xs font-bold text-gray-400 truncate">@{{ st.username }}</div>
+                </div>
+              </div>
+              <span class="text-xs font-extrabold text-sky-600 shrink-0">{{ st.total_xp }} XP</span>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            :disabled="assigning || selectedStudentIds.length === 0"
+            @click="assignSelected"
+            class="btn-3d btn-green w-full py-2.5 text-sm disabled:opacity-50"
+          >
+            <GraduationCap class="w-4 h-4" />
+            {{ assigning ? 'Assigning...' : `Assign to ${selectedStudentIds.length} Student${selectedStudentIds.length === 1 ? '' : 's'}` }}
+          </button>
+        </template>
+      </div>
+
+      <div v-else-if="tab === 'user'" class="space-y-4">
         <form @submit.prevent="shareWithUser" class="flex gap-2">
           <input
             v-model="identifier"
@@ -263,34 +358,51 @@ async function copyLink() {
         </div>
       </div>
 
-      <div v-else-if="tab === 'public'" class="space-y-4">
-        <div class="flex items-center justify-between gap-3 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
-          <div class="flex items-start gap-2.5">
-            <Globe class="w-5 h-5 text-[#10B981] shrink-0 mt-0.5" />
-            <div>
-              <div class="font-extrabold text-sm text-[#1E293B]">Publish to Public Library</div>
-              <div class="text-xs font-semibold text-gray-600">
-                Anyone on BrainSprout can discover this topic by tag or search and add it to their account.
-              </div>
-            </div>
+      <div v-else-if="tab === 'public'" class="space-y-3">
+        <button
+          type="button"
+          :disabled="publishing"
+          @click="setVisibility('private')"
+          class="w-full text-left flex items-start gap-3 p-3.5 rounded-2xl border-2 cursor-pointer transition-colors"
+          :class="visibilityState === 'private' ? 'border-[#1E293B] bg-slate-50' : 'border-[#E2E8F0] hover:bg-gray-50'"
+        >
+          <Lock class="w-5 h-5 text-slate-600 shrink-0 mt-0.5" />
+          <div class="flex-1">
+            <div class="font-extrabold text-sm text-[#1E293B]">Private</div>
+            <div class="text-xs font-semibold text-gray-500">Only you and students/members you assign or share with.</div>
           </div>
-          <button
-            :disabled="publishing"
-            @click="togglePublic(!publicState)"
-            class="px-4 py-2 rounded-xl font-extrabold text-xs cursor-pointer shrink-0 disabled:opacity-50"
-            :class="
-              publicState
-                ? 'bg-[#10B981] text-white'
-                : 'bg-gray-200 text-gray-600'
-            "
-          >
-            {{ publicState ? 'PUBLISHED' : 'PRIVATE' }}
-          </button>
-        </div>
+          <span v-if="visibilityState === 'private'" class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-slate-200 text-slate-800">Active</span>
+        </button>
 
-        <p v-if="publicState" class="text-xs font-bold text-emerald-700 text-center">
-          This topic is live in the Public Library! Learners can add it with one click.
-        </p>
+        <button
+          type="button"
+          :disabled="publishing"
+          @click="setVisibility('account')"
+          class="w-full text-left flex items-start gap-3 p-3.5 rounded-2xl border-2 cursor-pointer transition-colors"
+          :class="visibilityState === 'account' ? 'border-[#0EA5E9] bg-sky-50/70' : 'border-[#E2E8F0] hover:bg-gray-50'"
+        >
+          <Building2 class="w-5 h-5 text-[#0EA5E9] shrink-0 mt-0.5" />
+          <div class="flex-1">
+            <div class="font-extrabold text-sm text-[#1E293B]">Account-Wide Only</div>
+            <div class="text-xs font-semibold text-gray-500">Visible in the Library only to members of your account.</div>
+          </div>
+          <span v-if="visibilityState === 'account'" class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-sky-200 text-sky-900">Active</span>
+        </button>
+
+        <button
+          type="button"
+          :disabled="publishing"
+          @click="setVisibility('public')"
+          class="w-full text-left flex items-start gap-3 p-3.5 rounded-2xl border-2 cursor-pointer transition-colors"
+          :class="visibilityState === 'public' ? 'border-[#10B981] bg-emerald-50/70' : 'border-[#E2E8F0] hover:bg-gray-50'"
+        >
+          <Globe class="w-5 h-5 text-[#10B981] shrink-0 mt-0.5" />
+          <div class="flex-1">
+            <div class="font-extrabold text-sm text-[#1E293B]">Public Library</div>
+            <div class="text-xs font-semibold text-gray-500">Discoverable across all accounts in the global Public Library.</div>
+          </div>
+          <span v-if="visibilityState === 'public'" class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900">Active</span>
+        </button>
       </div>
     </div>
   </div>

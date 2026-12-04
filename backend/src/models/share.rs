@@ -58,3 +58,13 @@ pub struct SharePreviewDto {
     pub total_levels: i64,
     pub already_enrolled: bool,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct AssignTopicRequest {
+    pub student_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AssignTopicResponse {
+    pub assigned_count: usize,
+}

@@ -592,13 +592,43 @@ pub async fn get_copilot_insights(
     auth: AuthUser,
     Query(q): Query<CopilotQuery>,
 ) -> Result<Json<CopilotInsightsResponse>, AppError> {
+    if !auth.can_view_copilot() {
+        return Err(AppError::Forbidden(
+            "Students cannot access Co-Pilot insights".to_string(),
+        ));
+    }
+
     let target_user_id = match q.user_id {
         Some(uid) if uid != auth.id => {
             if !auth.is_admin {
-                return Err(AppError::Forbidden(
-                    "Only admins/teachers can inspect another learner's Co-Pilot insights"
-                        .to_string(),
-                ));
+                let in_account: Option<(Uuid,)> = sqlx::query_as(
+                    "SELECT id FROM account_memberships WHERE user_id = $1 AND account_id = $2",
+                )
+                .bind(uid)
+                .bind(auth.account_id)
+                .fetch_optional(&state.pool)
+                .await?;
+                if in_account.is_none() {
+                    return Err(AppError::Forbidden(
+                        "Cannot inspect learners outside your account".to_string(),
+                    ));
+                }
+                if auth.role == "parent" {
+                    let linked: Option<(Uuid,)> = sqlx::query_as(
+                        "SELECT id FROM parent_student_links WHERE account_id = $1 AND parent_id = $2 AND student_id = $3",
+                    )
+                    .bind(auth.account_id)
+                    .bind(auth.id)
+                    .bind(uid)
+                    .fetch_optional(&state.pool)
+                    .await?;
+                    if linked.is_none() {
+                        return Err(AppError::Forbidden(
+                            "Parents can only inspect Co-Pilot insights for their linked children"
+                                .to_string(),
+                        ));
+                    }
+                }
             }
             uid
         }

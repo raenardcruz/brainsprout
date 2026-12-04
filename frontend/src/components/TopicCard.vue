@@ -74,10 +74,10 @@ const biomeBadge = computed(() => {
                 Public
               </span>
               <span
-                v-if="topic.role === 'shared'"
+                v-if="topic.role === 'shared' || topic.role === 'assigned'"
                 class="text-[11px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-sky-100 text-sky-700"
               >
-                Shared by @{{ topic.creator_username }}
+                {{ topic.role === 'assigned' ? 'Assigned' : 'Shared' }} by @{{ topic.creator_username }}
               </span>
             </div>
             <div class="flex items-center gap-2 mt-0.5 text-xs font-bold text-gray-500 capitalize flex-wrap">

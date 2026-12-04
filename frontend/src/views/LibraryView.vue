@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   Compass,
@@ -15,11 +15,13 @@ import {
 } from 'lucide-vue-next';
 import SproutMascot from '../components/SproutMascot.vue';
 import { useTopicsStore } from '../stores/topics';
+import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
 import type { PublicTopic, TagSummary } from '../types';
 
 const router = useRouter();
 const topicsStore = useTopicsStore();
+const auth = useAuthStore();
 const audio = useAudioStore();
 
 const topics = ref<PublicTopic[]>([]);
@@ -28,8 +30,13 @@ const loading = ref(true);
 const searchQuery = ref('');
 const selectedTag = ref('');
 const selectedDifficulty = ref<'all' | 'beginner' | 'intermediate' | 'advanced'>('all');
+const selectedScope = ref<'all' | 'account' | 'public'>('all');
 const enrollingId = ref<string | null>(null);
 const errorMsg = ref('');
+
+const canSeePublicScope = computed(
+  () => !auth.isStudent || auth.user?.student_library_access === 'account_and_public',
+);
 
 let searchTimer: number | null = null;
 
@@ -41,6 +48,7 @@ async function loadLibrary() {
       q: searchQuery.value,
       tag: selectedTag.value,
       difficulty: selectedDifficulty.value,
+      scope: canSeePublicScope.value ? selectedScope.value : 'account',
     });
     topics.value = res.topics;
     availableTags.value = res.available_tags;
@@ -72,11 +80,18 @@ function selectDifficulty(diff: 'all' | 'beginner' | 'intermediate' | 'advanced'
   loadLibrary();
 }
 
+function selectScope(scope: 'all' | 'account' | 'public') {
+  audio.sfx.playSelect();
+  selectedScope.value = scope;
+  loadLibrary();
+}
+
 function clearFilters() {
   audio.sfx.playClick();
   searchQuery.value = '';
   selectedTag.value = '';
   selectedDifficulty.value = 'all';
+  selectedScope.value = 'all';
   loadLibrary();
 }
 
@@ -113,10 +128,10 @@ function openTopic(topicId: string) {
           </div>
           <div>
             <h1 class="font-display text-2xl sm:text-3xl font-bold text-[#1E293B]">
-              Public Learning Library
+              Learning Library
             </h1>
             <p class="text-sm sm:text-base text-gray-600 font-semibold mt-0.5">
-              Discover courses published by the community, filter by tag, and add them to your account.
+              Discover courses from your account and the public community, filter by tag, and add them to your dashboard.
             </p>
           </div>
         </div>
@@ -128,6 +143,31 @@ function openTopic(topicId: string) {
         >
           Back to My Topics
         </RouterLink>
+      </div>
+
+      <!-- Scope Tabs -->
+      <div v-if="canSeePublicScope" class="mt-5 flex flex-wrap gap-2">
+        <button
+          @click="selectScope('all')"
+          class="px-3.5 py-2 rounded-xl border-2 text-xs font-extrabold cursor-pointer"
+          :class="selectedScope === 'all' ? 'border-[#10B981] bg-emerald-50 text-[#059669]' : 'border-[#E2E8F0] bg-white text-gray-600'"
+        >
+          All Available
+        </button>
+        <button
+          @click="selectScope('account')"
+          class="px-3.5 py-2 rounded-xl border-2 text-xs font-extrabold cursor-pointer"
+          :class="selectedScope === 'account' ? 'border-[#0EA5E9] bg-sky-50 text-[#0284C7]' : 'border-[#E2E8F0] bg-white text-gray-600'"
+        >
+          My Account Only
+        </button>
+        <button
+          @click="selectScope('public')"
+          class="px-3.5 py-2 rounded-xl border-2 text-xs font-extrabold cursor-pointer"
+          :class="selectedScope === 'public' ? 'border-[#10B981] bg-emerald-50 text-[#059669]' : 'border-[#E2E8F0] bg-white text-gray-600'"
+        >
+          Public Library
+        </button>
       </div>
 
       <!-- Search & Difficulty Filters -->

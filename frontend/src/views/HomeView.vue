@@ -36,14 +36,25 @@ const starterIdeas = [
 ];
 
 const myTopics = computed(() => topicsStore.topics.filter((t) => t.role === 'owner'));
-const sharedTopics = computed(() => topicsStore.topics.filter((t) => t.role === 'shared'));
+const sharedTopics = computed(() =>
+  topicsStore.topics.filter((t) => t.role === 'shared' || t.role === 'assigned'),
+);
 
 onMounted(async () => {
   await Promise.all([auth.fetchMe(), topicsStore.fetchHomeData(), settingsStore.fetchAll()]);
 });
 
+function openTopic(id: string) {
+  audio.sfx.playClick();
+  if (!auth.canUseQuestPath && auth.canUseIslandMode) {
+    router.push(`/topics/${id}/island`);
+  } else {
+    router.push(`/topics/${id}`);
+  }
+}
+
 function openCreate(prefill?: string, files?: File[]) {
-  if (!auth.canUseAi) return;
+  if (!auth.canCreateLessons || !auth.canUseAi) return;
   audio.sfx.playClick();
   createInitialPrompt.value = prefill ?? heroPrompt.value.trim();
   createInitialFiles.value = files ?? heroFiles.value;
@@ -155,9 +166,9 @@ async function submitImportJson() {
       </RouterLink>
     </div>
 
-    <!-- Hero Topic Generator (Approved / Admin) -->
+    <!-- Hero Topic Generator (Educators with AI Enabled) -->
     <section
-      v-if="auth.canUseAi"
+      v-if="auth.canCreateLessons && auth.canUseAi"
       class="card-chunky p-6 sm:p-8 bg-gradient-to-br from-white via-white to-[#ECFDF5]"
     >
       <div class="flex flex-col md:flex-row items-center gap-6">
@@ -217,15 +228,31 @@ async function submitImportJson() {
       </div>
     </section>
 
-    <!-- Shared Learning Mode Banner (Pending Admin Approval) -->
+    <!-- Shared Learning Mode / Student Mode Banner -->
     <section
       v-else
       class="card-chunky p-6 sm:p-8 bg-gradient-to-br from-white via-white to-sky-50"
     >
       <div class="flex flex-col md:flex-row items-center gap-6">
-        <SproutMascot mood="idle" :size="104" class="shrink-0" />
+        <SproutMascot :mood="auth.isStudent ? 'happy' : 'idle'" :size="104" class="shrink-0" />
         <div class="flex-1 w-full space-y-4">
-          <div class="space-y-1.5">
+          <div v-if="auth.isStudent" class="space-y-1.5">
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-100 text-sky-800 text-xs font-extrabold uppercase tracking-wider">
+              <Sparkles class="w-3.5 h-3.5" />
+              Student Learning Mode
+            </div>
+            <h1 class="font-display text-2xl sm:text-3xl font-bold text-[#1E293B]">
+              Learn from topics assigned or shared with you
+            </h1>
+            <p class="text-sm sm:text-base text-gray-600 font-semibold">
+              {{
+                auth.canUseAi
+                  ? 'You can play assigned and shared lessons, join courses via share code, earn XP, review mistakes, and chat with Sprout AI.'
+                  : 'You can play assigned and shared lessons, join courses via share code, earn XP, and review mistakes.'
+              }}
+            </p>
+          </div>
+          <div v-else class="space-y-1.5">
             <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold uppercase tracking-wider">
               <Lock class="w-3.5 h-3.5" />
               Shared Learning Mode · Pending Admin Approval
@@ -252,6 +279,7 @@ async function submitImportJson() {
               Join Shared Topic
             </button>
             <RouterLink
+              v-if="auth.canViewLibrary"
               to="/library"
               @click="audio.sfx.playClick()"
               class="btn-3d btn-green px-5 py-3 text-sm shrink-0"
@@ -260,7 +288,7 @@ async function submitImportJson() {
               Browse Library
             </RouterLink>
           </form>
-          <div class="flex flex-wrap items-center gap-2 pt-1">
+          <div v-if="auth.canCreateLessons" class="flex flex-wrap items-center gap-2 pt-1">
             <RouterLink
               to="/studio/new"
               @click="audio.sfx.playClick()"
@@ -333,8 +361,8 @@ async function submitImportJson() {
       </div>
     </section>
 
-    <!-- My Topics -->
-    <section class="space-y-4">
+    <!-- My Topics (Educators only) -->
+    <section v-if="auth.canCreateLessons" class="space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h2 class="font-display text-2xl font-bold text-[#1E293B]">
           My Learning Paths ({{ myTopics.length }})
@@ -354,6 +382,7 @@ async function submitImportJson() {
             <button type="submit" class="btn-3d btn-white px-3 py-2 text-xs shrink-0">Join</button>
           </form>
           <RouterLink
+            v-if="auth.canCreateLessons"
             to="/studio/new"
             @click="audio.sfx.playClick()"
             class="btn-3d btn-white px-3.5 py-2 text-xs shrink-0"
@@ -362,6 +391,7 @@ async function submitImportJson() {
             Create Manually
           </RouterLink>
           <button
+            v-if="auth.canCreateLessons"
             type="button"
             @click="importModalOpen = true; importError = ''; audio.sfx.playClick()"
             class="btn-3d btn-white px-3.5 py-2 text-xs shrink-0"
@@ -370,7 +400,7 @@ async function submitImportJson() {
             Import JSON
           </button>
           <button
-            v-if="auth.canUseAi"
+            v-if="auth.canCreateLessons && auth.canUseAi"
             @click="openCreate('')"
             class="btn-3d btn-green px-4 py-2 text-xs shrink-0"
           >
@@ -399,17 +429,17 @@ async function submitImportJson() {
           v-for="t in myTopics"
           :key="t.id"
           :topic="t"
-          @open="(id) => { audio.sfx.playClick(); router.push(`/topics/${id}`); }"
+          @open="openTopic"
           @share="(topic) => { audio.sfx.playClick(); shareTarget = topic; }"
           @delete="handleDelete"
         />
       </div>
     </section>
 
-    <!-- Shared With Me -->
-    <section v-if="sharedTopics.length > 0 || !auth.canUseAi" class="space-y-4">
+    <!-- Assigned & Shared With Me -->
+    <section v-if="sharedTopics.length > 0 || !auth.canCreateLessons || !auth.canUseAi" class="space-y-4">
       <h2 class="font-display text-2xl font-bold text-[#1E293B]">
-        Shared With Me ({{ sharedTopics.length }})
+        {{ auth.isStudent ? 'Assigned & Shared Lessons' : 'Shared With Me' }} ({{ sharedTopics.length }})
       </h2>
 
       <div
@@ -437,7 +467,7 @@ async function submitImportJson() {
           v-for="t in sharedTopics"
           :key="t.id"
           :topic="t"
-          @open="(id) => { audio.sfx.playClick(); router.push(`/topics/${id}`); }"
+          @open="openTopic"
           @share="() => {}"
           @delete="handleDelete"
         />
@@ -445,7 +475,7 @@ async function submitImportJson() {
     </section>
 
     <CreateTopicModal
-      v-if="auth.canUseAi"
+      v-if="auth.canCreateLessons && auth.canUseAi"
       :open="createModalOpen"
       :initial-prompt="createInitialPrompt"
       :initial-files="createInitialFiles"

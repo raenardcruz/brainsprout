@@ -94,31 +94,40 @@ export const useTopicsStore = defineStore('topics', () => {
     return res.tags;
   }
 
-  async function publishTopic(topicId: string, isPublic: boolean) {
-    const res = await apiRequest<{ is_public: boolean; published_at: string | null }>(
+  async function publishTopic(topicId: string, visibilityOrPublic: 'private' | 'account' | 'public' | boolean) {
+    const visibility =
+      typeof visibilityOrPublic === 'boolean'
+        ? visibilityOrPublic
+          ? 'public'
+          : 'private'
+        : visibilityOrPublic;
+    const res = await apiRequest<{ is_public: boolean; visibility: 'private' | 'account' | 'public'; published_at: string | null }>(
       `/topics/${topicId}/publish`,
       {
         method: 'POST',
-        body: JSON.stringify({ is_public: isPublic }),
+        body: JSON.stringify({ visibility, is_public: visibility === 'public' }),
       },
     );
     if (currentTopic.value?.id === topicId) {
       currentTopic.value.is_public = res.is_public;
+      currentTopic.value.visibility = res.visibility;
       currentTopic.value.published_at = res.published_at;
     }
     const item = topics.value.find((t) => t.id === topicId);
     if (item) {
       item.is_public = res.is_public;
+      item.visibility = res.visibility;
       item.published_at = res.published_at;
     }
     return res;
   }
 
-  async function fetchPublicLibrary(params?: { q?: string; tag?: string; difficulty?: string }) {
+  async function fetchPublicLibrary(params?: { q?: string; tag?: string; difficulty?: string; scope?: 'all' | 'account' | 'public' }) {
     const sp = new URLSearchParams();
     if (params?.q?.trim()) sp.set('q', params.q.trim());
     if (params?.tag?.trim()) sp.set('tag', params.tag.trim());
     if (params?.difficulty && params.difficulty !== 'all') sp.set('difficulty', params.difficulty);
+    if (params?.scope && params.scope !== 'all') sp.set('scope', params.scope);
     const qs = sp.toString();
     return apiRequest<PublicLibraryResponse>(`/library${qs ? `?${qs}` : ''}`);
   }

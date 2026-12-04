@@ -23,6 +23,8 @@ import {
   Upload,
 } from 'lucide-vue-next';
 import AssetPreview3D from '../components/island/AssetPreview3D.vue';
+import AccountAdminPanel from '../components/AccountAdminPanel.vue';
+import SuperAdminAccountsPanel from '../components/SuperAdminAccountsPanel.vue';
 import { useSettingsStore } from '../stores/settings';
 import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
@@ -447,6 +449,9 @@ async function savePersonalPrefs() {
       <AlertCircle v-else class="w-5 h-5 shrink-0" />
       <span>{{ statusMsg.text }}</span>
     </div>
+
+    <SuperAdminAccountsPanel v-if="auth.isPlatformAdmin" />
+    <AccountAdminPanel v-if="auth.isAccountAdmin" />
 
     <!-- Personal Preferences -->
     <section class="card-chunky p-4 sm:p-6 space-y-5">
