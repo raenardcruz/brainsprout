@@ -5,6 +5,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct UserRow {
     pub id: Uuid,
+    pub account_id: Uuid,
+    pub role: String,
     pub username: String,
     pub email: String,
     pub display_name: String,
@@ -31,9 +33,29 @@ pub struct UserRow {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct AccountMembershipDto {
+    pub account_id: Uuid,
+    pub account_name: String,
+    pub role: String,
+    pub ai_approved: bool,
+    pub account_ai_enabled: bool,
+    pub account_invites_enabled: bool,
+    pub allowed_game_mode: String,
+    pub student_library_access: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct UserProfile {
     pub id: Uuid,
+    pub account_id: Uuid,
+    pub account_name: String,
+    pub role: String,
+    pub account_ai_enabled: bool,
+    pub account_invites_enabled: bool,
+    pub allowed_game_mode: String,
+    pub student_library_access: String,
+    pub accounts: Vec<AccountMembershipDto>,
     pub username: String,
     pub email: String,
     pub display_name: String,
@@ -63,6 +85,14 @@ impl From<UserRow> for UserProfile {
     fn from(row: UserRow) -> Self {
         Self {
             id: row.id,
+            account_id: row.account_id,
+            account_name: String::new(),
+            role: row.role,
+            account_ai_enabled: false,
+            account_invites_enabled: false,
+            allowed_game_mode: "both".to_string(),
+            student_library_access: "account_and_public".to_string(),
+            accounts: Vec::new(),
             username: row.username,
             email: row.email,
             display_name: row.display_name,
@@ -93,6 +123,8 @@ impl From<UserRow> for UserProfile {
 #[derive(Debug, sqlx::FromRow, Serialize)]
 pub struct AdminUserSummary {
     pub id: Uuid,
+    pub account_id: Uuid,
+    pub role: String,
     pub username: String,
     pub email: String,
     pub display_name: String,
@@ -114,12 +146,25 @@ pub struct RegisterRequest {
     pub email: String,
     pub display_name: Option<String>,
     pub password: String,
+    pub mode: Option<String>,
+    pub account_name: Option<String>,
+    pub invite_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct LoginRequest {
     pub identifier: String,
     pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SwitchAccountRequest {
+    pub account_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JoinInviteRequest {
+    pub invite_code: String,
 }
 
 #[derive(Debug, Deserialize)]

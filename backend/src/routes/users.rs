@@ -19,6 +19,8 @@ pub async fn list_users(
         r#"
         SELECT
             u.id,
+            u.account_id,
+            u.role,
             u.username,
             u.email,
             u.display_name,
@@ -66,6 +68,8 @@ pub async fn update_user_approval(
         r#"
         SELECT
             u.id,
+            u.account_id,
+            u.role,
             u.username,
             u.email,
             u.display_name,

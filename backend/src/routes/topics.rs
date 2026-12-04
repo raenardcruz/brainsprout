@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    middleware::auth::{AiApprovedUser, AuthUser},
+    middleware::auth::{AuthUser, EducatorAiUser, EducatorUser},
     models::{
         curriculum::{
             normalize_level_content, resolve_content_media_urls, LevelContentJson,
@@ -66,6 +66,7 @@ pub async fn list_topics(
         share_code: String,
         share_link_enabled: bool,
         is_public: bool,
+        visibility: String,
         published_at: Option<chrono::DateTime<chrono::Utc>>,
         tags: Vec<String>,
         total_units: i64,
@@ -107,6 +108,7 @@ pub async fn list_topics(
             t.share_code,
             t.share_link_enabled,
             t.is_public,
+            t.visibility,
             t.published_at,
             ARRAY(
                 SELECT tg.name
@@ -131,10 +133,12 @@ pub async fn list_topics(
         JOIN topics t ON t.id = e.topic_id
         JOIN users c ON c.id = t.creator_id
         WHERE e.user_id = $1
+          AND (t.account_id = $2 OR t.visibility = 'public' OR e.role IN ('shared', 'assigned'))
         ORDER BY COALESCE(e.last_played_at, t.created_at) DESC
         "#,
     )
     .bind(auth.id)
+    .bind(auth.account_id)
     .fetch_all(&state.pool)
     .await?;
 
@@ -163,6 +167,7 @@ pub async fn list_topics(
             share_code: r.share_code,
             share_link_enabled: r.share_link_enabled,
             is_public: r.is_public,
+            visibility: r.visibility,
             published_at: r.published_at,
             tags: r.tags,
             total_units: r.total_units,
@@ -185,7 +190,7 @@ pub async fn list_topics(
 
 pub async fn create_topic(
     State(state): State<AppState>,
-    AiApprovedUser(auth): AiApprovedUser,
+    EducatorAiUser(auth): EducatorAiUser,
     Json(req): Json<CreateTopicRequest>,
 ) -> Result<Json<TopicRow>, AppError> {
     state
@@ -198,7 +203,7 @@ pub async fn create_topic(
 
 pub async fn create_topic_job(
     State(state): State<AppState>,
-    AiApprovedUser(auth): AiApprovedUser,
+    EducatorAiUser(auth): EducatorAiUser,
     Json(req): Json<CreateTopicRequest>,
 ) -> Result<Json<GenerationJobSnapshot>, AppError> {
     state
@@ -277,6 +282,7 @@ pub async fn get_topic(
         share_code: String,
         share_link_enabled: bool,
         is_public: bool,
+        visibility: String,
         published_at: Option<chrono::DateTime<chrono::Utc>>,
         tags: Vec<String>,
         enrollment_xp: i32,
@@ -296,6 +302,7 @@ pub async fn get_topic(
             t.generation_status, t.quality_score, t.quality_report, t.share_code,
             t.share_link_enabled,
             t.is_public,
+            t.visibility,
             t.published_at,
             ARRAY(
                 SELECT tg.name
@@ -479,6 +486,7 @@ pub async fn get_topic(
         share_code: topic.share_code,
         share_link_enabled: topic.share_link_enabled,
         is_public: topic.is_public,
+        visibility: topic.visibility,
         published_at: topic.published_at,
         tags: topic.tags,
         enrollment_xp: topic.enrollment_xp,
@@ -590,7 +598,7 @@ pub async fn delete_topic(
 
 pub async fn retry_unit(
     State(state): State<AppState>,
-    AiApprovedUser(auth): AiApprovedUser,
+    EducatorAiUser(auth): EducatorAiUser,
     Path((topic_id, unit_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, AppError> {
     let enrolled: Option<(Uuid,)> = sqlx::query_as(
@@ -616,7 +624,7 @@ pub async fn retry_unit(
 
 pub async fn generate_level_image(
     State(state): State<AppState>,
-    AiApprovedUser(auth): AiApprovedUser,
+    EducatorAiUser(auth): EducatorAiUser,
     Path((topic_id, level_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, AppError> {
     let enrolled: Option<(Uuid,)> = sqlx::query_as(
@@ -696,7 +704,7 @@ pub async fn update_topic_tags(
 
 pub async fn publish_topic(
     State(state): State<AppState>,
-    auth: AuthUser,
+    EducatorUser(auth): EducatorUser,
     Path(topic_id): Path<Uuid>,
     Json(req): Json<PublishTopicRequest>,
 ) -> Result<Json<Value>, AppError> {
@@ -712,30 +720,52 @@ pub async fn publish_topic(
         ));
     }
 
-    let row: (bool, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
+    let visibility = match req.visibility.as_deref() {
+        Some("private") => "private",
+        Some("account") => "account",
+        Some("public") => "public",
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "visibility must be private, account, or public".to_string(),
+            ))
+        }
+        None => {
+            if req.is_public.unwrap_or(false) {
+                "public"
+            } else {
+                "private"
+            }
+        }
+    };
+    let is_public = visibility == "public";
+
+    let row: (bool, String, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
         r#"
         UPDATE topics
         SET is_public = $2,
-            published_at = CASE WHEN $2 THEN COALESCE(published_at, NOW()) ELSE published_at END,
+            visibility = $3,
+            published_at = CASE WHEN $3 <> 'private' THEN COALESCE(published_at, NOW()) ELSE published_at END,
             updated_at = NOW()
         WHERE id = $1
-        RETURNING is_public, published_at
+        RETURNING is_public, visibility, published_at
         "#,
     )
     .bind(topic_id)
-    .bind(req.is_public)
+    .bind(is_public)
+    .bind(visibility)
     .fetch_one(&state.pool)
     .await?;
 
     Ok(Json(json!({
         "is_public": row.0,
-        "published_at": row.1
+        "visibility": row.1,
+        "published_at": row.2
     })))
 }
 
 pub async fn suggest_topic_edit(
     State(state): State<AppState>,
-    AiApprovedUser(auth): AiApprovedUser,
+    EducatorAiUser(auth): EducatorAiUser,
     Path(topic_id): Path<Uuid>,
     Json(req): Json<SuggestTopicImprovementRequest>,
 ) -> Result<Json<SuggestTopicImprovementResponse>, AppError> {
@@ -762,7 +792,7 @@ pub async fn suggest_topic_edit(
 
 pub async fn apply_topic_edit(
     State(state): State<AppState>,
-    AiApprovedUser(auth): AiApprovedUser,
+    EducatorAiUser(auth): EducatorAiUser,
     Path(topic_id): Path<Uuid>,
     Json(req): Json<ApplyTopicImprovementRequest>,
 ) -> Result<Json<ApplyTopicImprovementResponse>, AppError> {

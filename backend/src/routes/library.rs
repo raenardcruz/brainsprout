@@ -18,6 +18,7 @@ pub struct LibraryQuery {
     pub q: Option<String>,
     pub tag: Option<String>,
     pub difficulty: Option<String>,
+    pub scope: Option<String>,
 }
 
 pub async fn list_public_library(
@@ -25,6 +26,28 @@ pub async fn list_public_library(
     auth: AuthUser,
     Query(query): Query<LibraryQuery>,
 ) -> Result<Json<PublicLibraryResponse>, AppError> {
+    if auth.is_student() && auth.student_library_access == "disabled" {
+        return Err(AppError::Forbidden(
+            "Library access is disabled for students in this account".to_string(),
+        ));
+    }
+
+    let requested_scope = query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_lowercase)
+        .unwrap_or_else(|| "all".to_string());
+
+    let effective_scope = if auth.is_student() && auth.student_library_access == "account_only" {
+        "account".to_string()
+    } else {
+        match requested_scope.as_str() {
+            "account" => "account".to_string(),
+            "public" => "public".to_string(),
+            _ => "all".to_string(),
+        }
+    };
     let search_q = query
         .q
         .as_deref()
@@ -66,6 +89,7 @@ pub async fn list_public_library(
         learners_count: i64,
         tags: Vec<String>,
         already_enrolled: bool,
+        visibility: String,
         published_at: Option<chrono::DateTime<chrono::Utc>>,
         created_at: chrono::DateTime<chrono::Utc>,
     }
@@ -101,11 +125,16 @@ pub async fn list_public_library(
             EXISTS(
                 SELECT 1 FROM topic_enrollments e3 WHERE e3.topic_id = t.id AND e3.user_id = $1
             ) AS already_enrolled,
+            t.visibility,
             t.published_at,
             t.created_at
         FROM topics t
         JOIN users c ON c.id = t.creator_id
-        WHERE t.is_public = TRUE
+        WHERE (
+            ($6 = 'public' AND t.visibility = 'public')
+            OR ($6 = 'account' AND t.visibility = 'account' AND t.account_id = $5)
+            OR ($6 = 'all' AND (t.visibility = 'public' OR (t.visibility = 'account' AND t.account_id = $5)))
+        )
           AND ($2::TEXT IS NULL OR (
               LOWER(t.title) LIKE $2
               OR LOWER(t.description) LIKE $2
@@ -129,6 +158,8 @@ pub async fn list_public_library(
     .bind(&search_q)
     .bind(&tag_filter)
     .bind(&diff_filter)
+    .bind(auth.account_id)
+    .bind(&effective_scope)
     .fetch_all(&state.pool)
     .await?;
 
@@ -138,12 +169,18 @@ pub async fn list_public_library(
         FROM tags tg
         JOIN topic_tags tt ON tt.tag_id = tg.id
         JOIN topics t ON t.id = tt.topic_id
-        WHERE t.is_public = TRUE
+        WHERE (
+            ($2 = 'public' AND t.visibility = 'public')
+            OR ($2 = 'account' AND t.visibility = 'account' AND t.account_id = $1)
+            OR ($2 = 'all' AND (t.visibility = 'public' OR (t.visibility = 'account' AND t.account_id = $1)))
+        )
         GROUP BY tg.id, tg.name
         ORDER BY topic_count DESC, tg.name ASC
         LIMIT 50
         "#,
     )
+    .bind(auth.account_id)
+    .bind(&effective_scope)
     .fetch_all(&state.pool)
     .await?;
 
@@ -170,6 +207,7 @@ pub async fn list_public_library(
             learners_count: r.learners_count,
             tags: r.tags,
             already_enrolled: r.already_enrolled,
+            visibility: r.visibility,
             published_at: r.published_at,
             created_at: r.created_at,
         })
@@ -186,18 +224,30 @@ pub async fn enroll_public_topic(
     auth: AuthUser,
     Path(topic_id): Path<Uuid>,
 ) -> Result<Json<Value>, AppError> {
-    let topic: Option<(Uuid, bool, String)> =
-        sqlx::query_as("SELECT id, is_public, biome FROM topics WHERE id = $1")
+    if auth.is_student() && auth.student_library_access == "disabled" {
+        return Err(AppError::Forbidden(
+            "Library access is disabled for students in this account".to_string(),
+        ));
+    }
+
+    let topic: Option<(Uuid, Uuid, String, String)> =
+        sqlx::query_as("SELECT id, account_id, visibility, biome FROM topics WHERE id = $1")
             .bind(topic_id)
             .fetch_optional(&state.pool)
             .await?;
 
-    let (_, is_public, biome) =
+    let (_, topic_account_id, visibility, biome) =
         topic.ok_or_else(|| AppError::NotFound("Topic not found".to_string()))?;
 
-    if !is_public {
+    let allowed = match visibility.as_str() {
+        "public" => !auth.is_student() || auth.student_library_access == "account_and_public",
+        "account" => topic_account_id == auth.account_id,
+        _ => false,
+    };
+
+    if !allowed {
         return Err(AppError::Forbidden(
-            "This topic is not published in the public library".to_string(),
+            "This topic is not available in your library".to_string(),
         ));
     }
 

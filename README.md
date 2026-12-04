@@ -1,87 +1,53 @@
 # BrainSprout 🌱
 
-An AI-powered, gamified, retention-first learning web application built with **Vue 3 (TypeScript)** and **Rust (Axum + SQLx + PostgreSQL)**.
+An AI-powered, gamified, retention-first learning web application built with **Vue 3 (TypeScript)**, **Three.js**, and **Rust (Axum + SQLx + PostgreSQL)**.
 
-Enter any topic you want to master, and BrainSprout generates a structured, retention-first learning path with bite-sized concept cards, mnemonics, 5 interactive activity types, full answer explanations, procedural game sound effects, selective cached level illustrations, spaced-repetition mistake reviews, and multi-user topic sharing.
-
----
-
-## Connecting to Your Existing Docker PostgreSQL
-
-BrainSprout does **not** spin up its own Postgres container. Instead, point `DATABASE_URL` in `.env` at your existing PostgreSQL instance, and **the Rust backend automatically creates all tables and seeds default AI models on startup**.
-
-### 1. Create the `brainsprout` Database
-Run this against your existing Postgres container (replace `<pg-container>` and `<pg-user>` with yours):
-
-```bash
-docker exec -it <pg-container> psql -U <pg-user> -c "CREATE DATABASE brainsprout;"
-```
-
-### 2. Configure `.env`
-```bash
-cp .env.example .env
-```
-
-Choose the `DATABASE_URL` format matching how your existing Postgres container runs:
-
-- **Option A — Postgres exposes port `5432` to the host:**
-  - Running BrainSprout via Docker Compose:
-    ```env
-    DATABASE_URL=postgres://<pg-user>:<pg-password>@host.docker.internal:5432/brainsprout
-    ```
-  - Running BrainSprout locally (`cargo run`):
-    ```env
-    DATABASE_URL=postgres://<pg-user>:<pg-password>@localhost:5432/brainsprout
-    ```
-
-- **Option B — Postgres is only on a Docker network (no host port):**
-  1. Check your Postgres container's network name: `docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' <pg-container>`
-  2. Uncomment the `networks` sections in `docker-compose.yml` and replace `my-postgres-network` with that network name.
-  3. Set `DATABASE_URL` using your Postgres container/service name:
-     ```env
-     DATABASE_URL=postgres://<pg-user>:<pg-password>@<pg-container-name>:5432/brainsprout
-     ```
-
-### 3. Initial Admin Account
-Set these in `.env` before starting:
-```env
-ADMIN_USERNAME=admin
-ADMIN_EMAIL=admin@brainsprout.local
-ADMIN_PASSWORD=changeme123
-ADMIN_DISPLAY_NAME=Admin
-```
-On startup, after running migrations, BrainSprout automatically creates this admin user if no admin exists yet. (If `ADMIN_USERNAME` / `ADMIN_PASSWORD` are left blank, the first user to register becomes admin.)
+> Looking to install and run BrainSprout? See the **[Setup Guide](setup.md)**.
 
 ---
 
-## Running with Docker Compose
+## High-Level Game Mechanics
 
-```bash
-docker compose up -d --build
-```
-- **App**: http://localhost:5173
-- **API**: http://localhost:8080/api/health
+### 1. AI & Custom Quest Creation
+Type any skill, subject, or exam—or upload your own notes and files—and Sprout generates a structured learning path organized into **Units** and **Levels**. You can also build or customize lessons manually in **Lesson Studio**, import/export **Unified JSON**, browse the **Library**, or join another learner's topic with a **Share Code**.
 
-Log in with your admin credentials, open **Settings**, and configure:
-1. Your **Gemini API Key** (encrypted at rest in Postgres with AES-256-GCM)
-2. Active **Text** and **Image** models (`gemini-2.5-flash`, `gemini-nano-banana-2.1`, or add new ones anytime via **Model Manager**)
-3. **Selective Level Images** (`Auto` with per-unit cap, or `Off`)
-4. **Image Storage**: **Local Disk** (`./storage/images`) or **Cloudflare R2** (Account ID, Bucket Name, Access Key ID, Secret Access Key, optional Public Base URL)
+![BrainSprout Home Dashboard](docs/screenshots/home.png)
 
 ---
 
-## Local Development (Without Docker for App)
+### 2. Winding Quest Path & Topic Progression
+Each topic unfolds as a **2D Winding Quest Path** grouped by unit. Completing levels awards **1–3 Stars**, **Topic XP**, **Score**, and **Island Resources** (**Wood**, **Stone**, and **Shields**) used in the 3D Island mode. A floating **Sprout AI Tutor** is available throughout the path for context-aware help.
 
-### Backend (Rust)
-```bash
-cd backend
-cargo run
-```
+![Winding Quest Path](docs/screenshots/quest-path.png)
 
-### Frontend (Vue 3 + Vite)
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Vite runs on http://localhost:5173 and proxies `/api/*` to `http://localhost:8080`.
+---
+
+### 3. Concept Cards, Interactive Drills & Cozy/Challenge Modes
+Levels interleave bite-sized **Concept Cards** (with key takeaways, memory hooks, and code/content blocks) with **6 interactive exercise types**:
+- **Multiple Choice**
+- **Fill in the Blank**
+- **Match Pairs**
+- **Order Sequence**
+- **True / False Spot**
+- **Guided Activity** (with confidence check)
+
+Choose between **Cozy Mode** (stress-free practice without losing hearts) and **Challenge Mode** (5-heart limit with higher stakes). Answering consecutively builds your **Combo** for bonus **XP**, **Gems**, and **Stars**, while missed questions are automatically queued into **Spaced-Repetition Mistake Review** until mastered.
+
+![Concept Card](docs/screenshots/level-concept.png)
+
+![Interactive Exercise](docs/screenshots/level-exercise.png)
+
+---
+
+### 4. 3D Archipelago & Island Building
+Switch anytime between the **Quest Path** and the **3D Archipelago**. Every topic becomes its own **3D Island** with a distinct biome (such as Meadow, Alpine, or Autumn). Spend the **Wood**, **Stone**, and **Shields** earned from completing levels to upgrade unit buildings, place landmarks and nature decorations, and clear or ward off **Review Fog** with **Fog Shields**.
+
+![3D Archipelago](docs/screenshots/archipelago-3d.png)
+
+![3D Topic Island](docs/screenshots/island-3d.png)
+
+---
+
+## Setup & Local Development
+
+For database configuration, Docker Compose deployment, and local Rust/Vite development instructions, see **[setup.md](setup.md)**.

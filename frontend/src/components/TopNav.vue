@@ -17,16 +17,37 @@ import {
   Menu,
   X,
   GraduationCap,
+  Building2,
 } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
+import { useTopicsStore } from '../stores/topics';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const audio = useAudioStore();
+const topicsStore = useTopicsStore();
 
 const mobileMenuOpen = ref(false);
+const switchingAccount = ref(false);
+
+async function onSwitchAccount(accountId: string) {
+  if (!accountId || accountId === auth.user?.account_id || switchingAccount.value) return;
+  switchingAccount.value = true;
+  try {
+    await auth.switchAccount(accountId);
+    audio.sfx.playCorrect(1);
+    await topicsStore.fetchHomeData();
+    if (route.path !== '/') {
+      router.push('/');
+    }
+  } catch {
+    audio.sfx.playWrong();
+  } finally {
+    switchingAccount.value = false;
+  }
+}
 
 const isIslandMode = computed(
   () => route.path.startsWith('/archipelago') || route.path.endsWith('/island'),
@@ -66,12 +87,19 @@ async function handleLogout() {
             v-if="auth.user?.is_admin"
             class="hidden md:inline-block ml-2 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-purple-100 text-purple-700"
           >
-            Admin
+            Super Admin
           </span>
           <span
-            v-else-if="auth.user && !auth.canUseAi"
-            title="You can play shared topics. Generating new topics and Sprout AI chat unlock after admin approval."
-            class="hidden md:inline-block ml-2 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800"
+            v-else-if="auth.user"
+            class="hidden md:inline-block ml-2 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800"
+            :title="auth.user.account_name"
+          >
+            {{ auth.user.role }}
+          </span>
+          <span
+            v-if="auth.user && !auth.user.is_admin && !auth.user.account_ai_enabled"
+            title="This account is pending Super-Admin approval for AI generation, Sprout AI, and member invites."
+            class="hidden lg:inline-block ml-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800"
           >
             Pending Approval
           </span>
@@ -79,8 +107,34 @@ async function handleLogout() {
       </RouterLink>
 
       <div v-if="auth.user" class="flex items-center gap-1 sm:gap-3">
-        <!-- Mode Switcher: Quest Path <-> 3D Archipelago -->
-        <div class="hidden md:inline-flex items-center p-0.5 rounded-xl border-2 border-[#E2E8F0] bg-[#F8FAFC] shrink-0">
+        <!-- Account Selector (when user belongs to multiple accounts) -->
+        <div
+          v-if="auth.user.accounts && auth.user.accounts.length > 1"
+          class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border-2 border-[#E2E8F0] bg-[#F8FAFC] shrink-0"
+          title="Switch active account"
+        >
+          <Building2 class="w-3.5 h-3.5 text-[#059669] shrink-0" />
+          <select
+            :value="auth.user.account_id"
+            :disabled="switchingAccount"
+            @change="onSwitchAccount(($event.target as HTMLSelectElement).value)"
+            class="bg-transparent text-xs font-extrabold text-[#1E293B] outline-none cursor-pointer max-w-[140px] truncate"
+          >
+            <option
+              v-for="acct in auth.user.accounts"
+              :key="acct.account_id"
+              :value="acct.account_id"
+            >
+              {{ acct.account_name }} ({{ acct.role }})
+            </option>
+          </select>
+        </div>
+
+        <!-- Mode Switcher: Quest Path <-> 3D Archipelago (only when both modes are enabled for this account) -->
+        <div
+          v-if="auth.canUseQuestPath && auth.canUseIslandMode"
+          class="hidden md:inline-flex items-center p-0.5 rounded-xl border-2 border-[#E2E8F0] bg-[#F8FAFC] shrink-0"
+        >
           <RouterLink
             to="/"
             @click="audio.sfx.playClick()"
@@ -104,6 +158,7 @@ async function handleLogout() {
         </div>
 
         <RouterLink
+          v-if="auth.canUseQuestPath && auth.canUseIslandMode"
           :to="isIslandMode ? '/' : '/archipelago'"
           @click="isIslandMode ? audio.sfx.playClick() : audio.sfx.playSail()"
           class="md:hidden p-1.5 rounded-xl border-2 border-[#E2E8F0] hover:border-sky-400 hover:bg-sky-50 text-sky-600 shrink-0"
@@ -114,16 +169,18 @@ async function handleLogout() {
         </RouterLink>
 
         <RouterLink
+          v-if="auth.canViewLibrary"
           to="/library"
           @click="audio.sfx.playClick()"
           class="hidden sm:inline-flex px-3 py-1.5 items-center gap-1.5 rounded-xl border-2 border-[#E2E8F0] hover:border-[#10B981] hover:bg-emerald-50 text-sm font-extrabold text-gray-700 hover:text-[#059669] transition-colors shrink-0"
-          title="Public Library"
+          title="Library"
         >
           <Compass class="w-4 h-4 text-[#10B981]" />
           <span>Library</span>
         </RouterLink>
 
         <RouterLink
+          v-if="auth.canViewCopilot"
           to="/copilot"
           @click="audio.sfx.playClick()"
           class="hidden sm:inline-flex px-3 py-1.5 items-center gap-1.5 rounded-xl border-2 border-[#E2E8F0] hover:border-[#8B5CF6] hover:bg-purple-50 text-sm font-extrabold text-gray-700 hover:text-purple-700 transition-colors shrink-0"
@@ -246,16 +303,39 @@ async function handleLogout() {
               </span>
             </div>
 
+            <div
+              v-if="auth.user.accounts && auth.user.accounts.length > 1"
+              class="px-2 py-1.5 border-b border-slate-100"
+            >
+              <label class="block text-[10px] font-extrabold uppercase text-gray-400 mb-1">Active Account</label>
+              <select
+                :value="auth.user.account_id"
+                :disabled="switchingAccount"
+                @change="onSwitchAccount(($event.target as HTMLSelectElement).value); mobileMenuOpen = false"
+                class="w-full px-2 py-1.5 rounded-lg border border-[#E2E8F0] bg-slate-50 text-xs font-extrabold text-[#1E293B]"
+              >
+                <option
+                  v-for="acct in auth.user.accounts"
+                  :key="acct.account_id"
+                  :value="acct.account_id"
+                >
+                  {{ acct.account_name }} ({{ acct.role }})
+                </option>
+              </select>
+            </div>
+
             <RouterLink
+              v-if="auth.canViewLibrary"
               to="/library"
               @click="audio.sfx.playClick(); mobileMenuOpen = false"
               class="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-extrabold text-gray-700 hover:bg-emerald-50 hover:text-[#059669]"
             >
               <Compass class="w-4 h-4 text-[#10B981]" />
-              <span>Public Library</span>
+              <span>Library</span>
             </RouterLink>
 
             <RouterLink
+              v-if="auth.canViewCopilot"
               to="/copilot"
               @click="audio.sfx.playClick(); mobileMenuOpen = false"
               class="flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-extrabold text-gray-700 hover:bg-purple-50 hover:text-purple-700"

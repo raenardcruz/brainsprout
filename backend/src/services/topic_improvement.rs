@@ -1178,6 +1178,7 @@ mod tests {
     fn sample_topic() -> TopicRow {
         TopicRow {
             id: Uuid::new_v4(),
+            account_id: Uuid::nil(),
             creator_id: Uuid::new_v4(),
             title: "Rust Basics".to_string(),
             prompt: "Teach Rust".to_string(),
@@ -1190,6 +1191,7 @@ mod tests {
             share_code: "abc".to_string(),
             share_link_enabled: false,
             is_public: false,
+            visibility: "private".to_string(),
             published_at: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),

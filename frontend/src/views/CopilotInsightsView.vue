@@ -17,7 +17,7 @@ import {
 import { apiRequest } from '../api/client';
 import { useAuthStore } from '../stores/auth';
 import { useAudioStore } from '../stores/audio';
-import type { AdminUserSummary, CopilotInsights, LearnerAgeBand } from '../types';
+import type { CopilotInsights, LearnerAgeBand, StudentSummary } from '../types';
 
 const auth = useAuthStore();
 const audio = useAudioStore();
@@ -25,10 +25,10 @@ const audio = useAudioStore();
 const loading = ref(true);
 const errorMsg = ref('');
 const insights = ref<CopilotInsights | null>(null);
-const learners = ref<AdminUserSummary[]>([]);
+const learners = ref<StudentSummary[]>([]);
 const selectedLearnerId = ref<string>('');
 
-const isAdmin = computed(() => Boolean(auth.user?.is_admin));
+const canInspectStudents = computed(() => auth.canViewCopilot);
 
 function ageBandLabel(band: LearnerAgeBand | string): string {
   switch (band) {
@@ -63,12 +63,12 @@ async function fetchInsights(userId?: string) {
 }
 
 onMounted(async () => {
-  if (isAdmin.value) {
+  if (canInspectStudents.value) {
     try {
-      learners.value = await apiRequest<AdminUserSummary[]>('/admin/users');
+      learners.value = await apiRequest<StudentSummary[]>('/account/students');
       if (auth.user) selectedLearnerId.value = auth.user.id;
     } catch {
-      // Ignore if admin list fails; fall back to self
+      // Ignore if student list fails; fall back to self
     }
   }
   await fetchInsights();
@@ -97,13 +97,16 @@ async function onSelectLearner() {
         </p>
       </div>
 
-      <div v-if="isAdmin && learners.length > 0" class="flex items-center gap-2 shrink-0">
+      <div v-if="canInspectStudents && learners.length > 0" class="flex items-center gap-2 shrink-0">
         <Users class="w-4 h-4 text-gray-500" />
         <select
           v-model="selectedLearnerId"
           @change="onSelectLearner"
           class="px-3.5 py-2 rounded-2xl border-2 border-[#E2E8F0] bg-white font-bold text-xs sm:text-sm outline-none focus:border-[#8B5CF6]"
         >
+          <option v-if="auth.user" :value="auth.user.id">
+            My Own Progress ({{ auth.user.display_name }})
+          </option>
           <option v-for="u in learners" :key="u.id" :value="u.id">
             {{ u.display_name }} (@{{ u.username }})
           </option>

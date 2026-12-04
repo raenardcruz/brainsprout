@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    middleware::auth::AuthUser,
+    middleware::auth::{AuthUser, EducatorUser},
     models::{
         curriculum::{
             normalize_level_content, validate_concept_card, validate_exercise, ContentBlock,
@@ -107,7 +107,7 @@ pub struct CreateManualTopicRequest {
 
 pub async fn create_manual_topic(
     State(state): State<AppState>,
-    auth: AuthUser,
+    EducatorUser(auth): EducatorUser,
     Json(req): Json<CreateManualTopicRequest>,
 ) -> Result<(StatusCode, Json<TopicRow>), AppError> {
     let title = req.title.trim().to_string();
@@ -197,15 +197,16 @@ pub async fn create_manual_topic(
     let topic: TopicRow = sqlx::query_as(
         r#"
         INSERT INTO topics (
-            id, creator_id, title, prompt, description, difficulty,
+            id, account_id, creator_id, title, prompt, description, difficulty,
             icon_emoji, accent_color, learning_goal, activity_mode, biome, source_type,
-            generation_status, share_code, share_link_enabled, is_public
+            generation_status, share_code, share_link_enabled, is_public, visibility
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'auto', $10, 'manual', 'ready', $11, FALSE, FALSE)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'auto', $11, 'manual', 'ready', $12, FALSE, FALSE, 'private')
         RETURNING *
         "#,
     )
     .bind(topic_id)
+    .bind(auth.account_id)
     .bind(auth.id)
     .bind(&title)
     .bind(&title)
@@ -270,7 +271,7 @@ pub async fn create_manual_topic(
 
 pub async fn import_topic_json(
     State(state): State<AppState>,
-    auth: AuthUser,
+    EducatorUser(auth): EducatorUser,
     Json(raw): Json<Value>,
 ) -> Result<(StatusCode, Json<TopicRow>), AppError> {
     let mut parsed: PortableTopicJson = serde_json::from_value(raw)
@@ -291,15 +292,16 @@ pub async fn import_topic_json(
     let topic: TopicRow = sqlx::query_as(
         r#"
         INSERT INTO topics (
-            id, creator_id, title, prompt, description, difficulty,
+            id, account_id, creator_id, title, prompt, description, difficulty,
             icon_emoji, accent_color, learning_goal, activity_mode, biome, source_type,
-            generation_status, share_code, share_link_enabled, is_public
+            generation_status, share_code, share_link_enabled, is_public, visibility
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'imported', 'ready', $12, FALSE, FALSE)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'imported', 'ready', $13, FALSE, FALSE, 'private')
         RETURNING *
         "#,
     )
     .bind(topic_id)
+    .bind(auth.account_id)
     .bind(auth.id)
     .bind(&title)
     .bind(&title)

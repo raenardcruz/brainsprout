@@ -44,8 +44,26 @@ router.beforeEach(async (to) => {
     return { path: '/auth', query: { redirect: to.fullPath } };
   }
 
-  if (to.path === '/auth' && auth.user) {
+  if (to.path === '/auth' && auth.user && !to.query.invite) {
     return (to.query.redirect as string) || '/';
+  }
+
+  if (auth.user) {
+    if (to.name === 'copilot' && !auth.canViewCopilot) {
+      return '/';
+    }
+    if ((to.name === 'studio-new' || to.name === 'topic-edit') && !auth.canCreateLessons) {
+      return '/';
+    }
+    if (to.name === 'library' && !auth.canViewLibrary) {
+      return '/';
+    }
+    if ((to.name === 'archipelago' || to.name === 'topic-island') && !auth.canUseIslandMode) {
+      return to.params.id ? `/topics/${to.params.id}` : '/';
+    }
+    if (to.name === 'topic' && !auth.canUseQuestPath && auth.canUseIslandMode) {
+      return `/topics/${to.params.id}/island`;
+    }
   }
 });
 
